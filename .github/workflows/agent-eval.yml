@@ -12,7 +12,7 @@ on:
   schedule:
     - cron: "30 20 * * *"     # 03:30 Bangkok
   push:
-    branches: [main, poc/eval-target-schema]    # poc branch: evaluation section trial (never merged)
+    branches: [main, poc/eval-target-schema, eval-walkthrough]    # eval-walkthrough: step-by-step trial in this fork (main untouched)
     paths:
       - "evaluators/**"
       - "projects/*/agents/*/eval/**"
@@ -92,5 +92,6 @@ jobs:
         with:
           mode: report
           project: ${{ matrix.project }}
-          agent: ${{ inputs.agent }}
+          # eval-walkthrough: a push evaluates docs-assistant only (the other schema-2 agents are not set up for this fork)
+          agent: ${{ inputs.agent || (github.ref_name == 'eval-walkthrough' && 'docs-assistant') || '' }}
           environment: dev
