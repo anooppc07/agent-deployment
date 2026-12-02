@@ -5,3 +5,4 @@ dataset:
   - query: "What is Azure API Management?"
   - query: "What does a Microsoft Foundry project contain?"
   - query: "How do I give an Azure resource a system-assigned managed identity?"
+  - query: "Can we make foundry project private"
