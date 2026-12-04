@@ -19,6 +19,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           terraform: "true"
+      - name: APIM policies start every section with <base /> (Azure Policy, Deny in the client's subscriptions)
+        run: python scripts/check_apim_policies.py
       - name: Validate every project, agent and tool definition
         env:
           PLATFORM_ENVIRONMENTS: ${{ vars.PLATFORM_ENVIRONMENTS }}

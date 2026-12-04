@@ -1,10 +1,18 @@
-<!-- AI gateway policy for one agent's operations (GET, POST, DELETE /<agent>/*): only this agent's values. The logic is
-     in shared policy fragments (ai-gateway repository, gateway/policy-fragments/, deployed once per APIM by
-     gateway-policy-deployment), so changing it needs no agent redeploy. Placeholders __PROJECT__, __AGENT__, __KIND__,
-     __ACCESS__, __RATE__ and __QUOTA__ are filled by scripts/agent_pipeline.py; {{...}} are APIM named values created by the same script.
-     The gateway is transparent: callers send the request they would send to Foundry (agent-route has the paths). -->
+<!-- AI gateway policy for one agent's operations (GET, POST, DELETE /<agent>/*): only this agent's and its project's
+     values. The logic is in shared policy fragments (ai-gateway repository, gateway/policy-fragments/, deployed once
+     per APIM by gateway-policy-deployment), so changing it needs no agent redeploy. Placeholders __PROJECT__,
+     __AGENT__, __KIND__, __ACCESS__, __RATE__, __QUOTA__, __PROJECT_RATE__ and __PROJECT_QUOTA__ are filled by
+     scripts/agent_pipeline.py; {{...}} are APIM named values created by the same script.
+     The gateway is transparent: callers send the request they would send to Foundry (agent-route has the paths).
+
+     <base /> first in every section (Azure Policy "API Management policies should inherit parent scope policies using
+     <base />", Deny in the client's subscriptions; checked by ci: scripts/check_apim_policies.py). The project's own
+     limits and project-inbound therefore run here, after the agent's caller check: they count per caller (the caller
+     ID agent-caller sets), and project-inbound replaces the caller's token, which agent-caller must read first. The
+     project API policy keeps only <base /> in inbound. The forward is the all-APIs policy's (ai-gateway). -->
 <policies>
   <inbound>
+    <base />
     <set-variable name="agent-project" value="__PROJECT__" />
     <set-variable name="agent" value="__AGENT__" />
     <set-variable name="agent-kind" value="__KIND__" />
@@ -23,8 +31,13 @@
     <!-- Agent daily quota per caller (token object ID): here, not in the fragment (quota-by-key takes no expression in calls). -->
     <quota-by-key calls="__QUOTA__" renewal-period="86400"
         counter-key="@(context.Variables.GetValueOrDefault&lt;string&gt;(&quot;caller-oid&quot;, context.Request.IpAddress) + &quot;|__AGENT__&quot;)" />
-    <!-- Project policy: project limits, correlation ID, managed identity to Foundry. -->
-    <base />
+    <!-- The project's limits (project.yaml gateway), shared by all its agents: the same counter keys for every agent of
+         the project. Daily quota per caller, then project-inbound: project rate limit per caller, correlation ID,
+         Foundry sign-in (managed identity, or the caller's Foundry token). -->
+    <set-variable name="project-rate" value="@(__PROJECT_RATE__)" />
+    <quota-by-key calls="__PROJECT_QUOTA__" renewal-period="86400"
+        counter-key="@(context.Variables.GetValueOrDefault&lt;string&gt;(&quot;caller-oid&quot;, context.Request.IpAddress) + &quot;|project&quot;)" />
+    <include-fragment fragment-id="project-inbound" />
     <!-- Route to the agent's Foundry endpoint at its evaluated version; caller identity for hosted agents. -->
     <include-fragment fragment-id="agent-route" />
   </inbound>

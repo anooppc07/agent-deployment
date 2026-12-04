@@ -19,7 +19,7 @@ Azure with GitHub OIDC (no secrets).
 | **use-case-onboarding** | each project whose `project.yaml` changed: the Foundry project, its model API (limits, content safety), its allocation, the AI Gateway connection, a connection per tool in `tools.use`; then a temporary agent answers through each model, another identity is refused, and the Developer Portal is published | `_project.yml` | `model-<env>` | `ai-gateway-model-access-<project>-<env>.tfstate` |
 | **agent-deploy** | each project with agent changes: validate; new Foundry versions for changed agents (hosted: image built in the environment's registry); **evaluation gate** (every evaluator at `min_pass_rate`, else the gateway keeps the previous version); **approval** of the new versions with their scores (environment `agent-<env>-release`); register the agent API `ai/<project>` pinned to the evaluated versions, kill switches, product (and lists the agent roles callers need); Developer Portal; smoke tests through the gateway with each agent's access checks (and the wrong credentials refused) | `_agents.yml` | `agent-<env>`, `agent-<env>-release` (approval) | none (APIM and Foundry are the record) |
 | **skills-release** | each project whose skills or toolboxes changed: validate, security scan, script tests; changed skills published as new versions (not the default) and tested through a candidate toolbox version; **approval** with the release plan (environment `agent-<env>-release`); the candidates become the defaults; integrity check (Foundry serves exactly what Git has). Also rollback and a daily integrity check. See [Skills (PromptOps)](#skills-promptops) | `_skills.yml` | `agent-<env>`, `agent-<env>-release` (approval) | none (Foundry is the record) |
-| `ci` | checks on every pull request and merge, no Azure: every definition valid (skills: also the security scan and script tests), hosted agents compile, Terraform plan tests | — | — | — |
+| `ci` | checks on every pull request and merge, no Azure: every APIM policy template starts each section with `<base />` ([APIM policies](#apim-policies-base-first)), every definition valid (skills: also the security scan and script tests), hosted agents compile, Terraform plan tests | — | — | — |
 
 **Approvals.** Every change to `main` is a pull request approved by its code owners (`.github/CODEOWNERS`): the
 AI platform for what a project may use (`project.yaml`) and for the pipelines; the use-case owner for the project's
@@ -277,7 +277,8 @@ gateway repository's files, and stops with a clear message if the gateway isn't 
 | `projects/<project>/skills/<skill>/` | a skill: `SKILL.md`, `references/`, `scripts/`, `assets/`, and its release tests `tests.yaml`; see [Skills (PromptOps)](#skills-promptops) |
 | `projects/<project>/toolboxes/<toolbox>.yaml` | a toolbox: the project skills it serves to agents |
 | `onboarding/terraform` | use-case onboarding stack (state `ai-gateway-model-access-<project>-<env>.tfstate`) |
-| `templates/` | the agent operation and project API policies: each agent's and project's own values, plus the shared fragments by name |
+| `templates/` | the agent operation and project API policies: each agent's and project's own values, plus the shared fragments by name ([APIM policies](#apim-policies-base-first)) |
+| `scripts/check_apim_policies.py` | `ci`: every APIM policy template starts each section with `<base />` |
 | `scripts/agent_pipeline.py` | `validate`, `deploy`, `evaluate`, `release-plan`, `register`, `smoke` |
 | `scripts/set_release_reviewers.sh` | who approves agent and skill releases in an environment (GitHub environment `agent-<env>-release`) |
 | `scripts/skills_pipeline.py` | skills-release: `validate`, `scan`, `test-scripts`, `candidate`, `promote`, `rollback`, `check` |
@@ -663,6 +664,26 @@ repository also that `allowed_tools` are exposed and `require_approval: never` i
 another repository `agent-deploy` checks the same against the gateway registry before it creates the agent version.
 Hosted agents call tools from their own code.
 
+### APIM policies: base first
+
+The client's subscriptions enforce the built-in Azure Policy *API Management policies should inherit parent scope
+policies using `<base />`* with **Deny**: an API, operation or product policy is refused unless every section
+(`inbound`, `backend`, `outbound`, `on-error`) starts with `<base />` (a comment before it counts as something else).
+Every policy this repository writes follows it, and `ci` checks the templates (`scripts/check_apim_policies.py`):
+
+| Policy | Template | Shape |
+|---|---|---|
+| agent operation (per agent and method) | `templates/agent-operation-policy.xml` | `<base />`, the agent's values, `agent-caller` (who may call), `agent-guardrails` (kill switch, rate), the agent's daily quota, **the project's limits** (`project-rate`, the project's daily quota per caller, `project-inbound`), then `agent-route`. The project's limits run here, after the caller check, because they count per caller and `project-inbound` replaces the caller's token, which the caller check reads first: the same order as when the project policy ran mid-way |
+| project API | `templates/project-policy.xml` | `<base />` in every section; `project-outbound` (correlation ID on the response) |
+| tool API | `tool-deploy/terraform/policies/tool-api.xml.tftpl` | `<base />`, the tool's values, `tool-caller`, `tool-route`; `stream-response` = `true` |
+| project model API | `onboarding/terraform/policies/project-models-api.xml.tftpl` | `<base />` first in every section |
+
+A `backend` section takes one element only, so no API forwards itself: `<base />` reaches the **all-APIs policy**
+(ai-gateway repository, `gateway/policy-global/all-apis.xml`), which forwards every request and, for APIs that set the
+context variable `stream-response` (the tool APIs: MCP over Server-Sent Events), passes each event on as it arrives
+(`buffer-response="false"`). APIM's own sample content (`echo-api`, product `starter`) doesn't follow the rule; it is
+not written by any pipeline (Deny only blocks writes) and is usually deleted.
+
 ### Controls, and where each is enforced
 
 | Control | Enforced by |
@@ -672,7 +693,7 @@ Hosted agents call tools from their own code.
 | the agent's token never reaches the tool | gateway, `tool-caller` removes it; backend auth is APIM's own identity |
 | kill switches `ks-gateway-all`, `ks-tool-<project>-<tool>` (`503 AI_ROUTE_SUSPENDED`) | gateway, `tool-route` |
 | calls per minute per calling agent (`429`) | gateway, `tool-route` |
-| only exposed MCP tools: the gateway answers `tools/call` of any other tool itself with a tool error `TOOL_NOT_ALLOWED` (MCP result `isError: true`), so the server is never called and the model sees why | gateway, `tool-route` (reads the request only; responses stream through) |
+| only exposed MCP tools: the gateway answers `tools/call` of any other tool itself with a tool error `TOOL_NOT_ALLOWED` (MCP result `isError: true`), so the server is never called and the model sees why | gateway, `tool-route` (reads the request only; responses stream through: the tool policy sets `stream-response`, and the all-APIs policy's forward passes each event on as it arrives) |
 | a consumer project connects only to published tools shared with it | use-case onboarding plan (gateway registry) |
 | which exposed tools an agent sees, approval for write tools | Foundry, from the agent definition (`allowed_tools`, `require_approval`) |
 

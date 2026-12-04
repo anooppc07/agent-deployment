@@ -1428,6 +1428,9 @@ def template(name, **values):
     text = read(os.path.join(ROOT, "templates"), name)
     for key, value in values.items():
         text = text.replace(f"__{key}__", str(value))
+    left = sorted(set(re.findall(r"__[A-Z][A-Z_]*__", text)))
+    if left:
+        sys.exit(f"templates/{name}: placeholders not filled: {', '.join(left)}")
     return text
 
 
@@ -1667,13 +1670,15 @@ def register(name):
             "description": agent_operation_doc(p, a)}})
     print(f"  API {api_id} at /{g['path']}: {len(wanted)} operation(s), {len(live)} agent(s) served")
 
-    arm("PUT", f"apis/{api_id}/policies/policy", {"properties": {"format": "rawxml", "value": template(
-        "project-policy.xml", RATE=g["rate_limit_per_minute"], QUOTA=g["quota_per_day"])}})
+    # <base /> first in every section (Azure Policy, Deny in the client's subscriptions): the project's limits run in
+    # each agent operation policy, after the agent's caller check (templates/agent-operation-policy.xml).
+    arm("PUT", f"apis/{api_id}/policies/policy", {"properties": {"format": "rawxml", "value": template("project-policy.xml")}})
     for op_id, (a, m) in wanted.items():
         ag = a["gateway"]
         arm("PUT", f"apis/{api_id}/operations/{op_id}/policies/policy",
             {"properties": {"format": "rawxml", "value": template(
                 "agent-operation-policy.xml", PROJECT=name, AGENT=a["name"], KIND=a["kind"], ACCESS=",".join(a["access"]), RATE=ag["rate_limit_per_minute"],
+                PROJECT_RATE=g["rate_limit_per_minute"], PROJECT_QUOTA=g["quota_per_day"],
                 QUOTA=ag["quota_per_day"])}})
     print("  project and agent policies applied")
 
