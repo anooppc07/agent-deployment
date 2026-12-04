@@ -854,6 +854,7 @@ def deploy(name):
     from azure.ai.projects import AIProjectClient
     from azure.ai.projects.models import PromptAgentDefinition
     p = load_project(name)
+    refuse_embedding_models(p)
     project = AIProjectClient(endpoint=p["foundry_project_endpoint"], credential=cred)
     # Exposed tools and their impact, from the gateway registry (any repository's tools), for the agents' tools: lists.
     used = {tool_key(name, x["tool"]) for a in p["agents"] for x in a.get("tools") or []}
@@ -1118,6 +1119,34 @@ def model_status(project, model):
     onboarding from project.yaml): available or evaluating. Projects onboarded before statuses existed: available."""
     r = arm("POST", f"namedValues/model-status-{project}-{model.replace('.', '-')}/listValue", ok=(200, 404))
     return r.json()["value"] if r.status_code == 200 else "available"
+
+
+def model_api(model):
+    """The model's gateway API from the registry (named value model-meta-<model>, written by the model platform
+    deployment): "openai" for chat models, "embeddings" for embedding models. Unknown models: "openai" (onboarding
+    refuses models that aren't registered)."""
+    r = arm("GET", f"namedValues/model-meta-{model.replace('.', '-')}", ok=(200, 404))
+    if r.status_code != 200:
+        return "openai"
+    try:
+        return json.loads(r.json()["properties"].get("value") or "{}").get("api", "openai")
+    except ValueError:
+        return "openai"
+
+
+def refuse_embedding_models(p):
+    """An embedding model returns vectors, not answers: it can't be an agent's model or an evaluation judge. Projects
+    use embedding models from their own code (an index build, a vectorizer) on the model API's /embeddings."""
+    used = {}
+    for a in p["agents"]:
+        used.setdefault(model_of(a), []).append(f"agent {a['name']}")
+        judge = ((a.get("evals") or {}).get("judge_model") or "").split("/")[-1]
+        if judge:
+            used.setdefault(judge, []).append(f"judge of {a['name']}")
+    wrong = [f"{m} ({', '.join(who)})" for m, who in sorted(used.items()) if m and model_api(m) == "embeddings"]
+    if wrong:
+        sys.exit("Embedding models can't be an agent's model or a judge: " + "; ".join(wrong)
+                 + ". Call them from your own code on the project's model API (/embeddings).")
 
 
 def compare(ev, new, current):

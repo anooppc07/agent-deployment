@@ -99,6 +99,7 @@ locals {
   models = {
     for name, m in local.allowed : name => {
       name              = name
+      api               = try(local.registry[name].api, "openai") # "embeddings" for embedding models
       backend_id        = try(local.registry[name].backend_id, "")
       deployment        = try(local.registry[name].deployment, "")
       kill_switch       = try(local.registry[name].kill_switch, "")
@@ -126,42 +127,73 @@ locals {
     "|---|---|---|---|---|---|",
     ], [for n, m in local.models : "| **${n}**: ${try(local.registry[n].summary, "")} | `${local.connection}/${n}` | ${m.tokens_per_minute} | ${m.tokens_per_day} | ${try(local.registry[n].region, "")} | ${try(local.registry[n].guardrail, "")} |"], [
     "",
-    "**Responses:** `401` caller is not this project · `404 MODEL_NOT_ALLOWED` model not in the project's list · `429` token limit reached (see `x-ratelimit-remaining-tokens`) · `503 AI_ROUTE_SUSPENDED` model suspended by the platform kill switch.",
+    "**Responses:** `400 OPERATION_NOT_SUPPORTED` chat model on `/embeddings` or embedding model on `/chat/completions` · `401` caller is not this project · `404 MODEL_NOT_ALLOWED` model not in the project's list · `429` token limit reached (see `x-ratelimit-remaining-tokens`) · `503 AI_ROUTE_SUSPENDED` model suspended by the platform kill switch.",
   ]))
 
   openapi = {
     openapi = "3.0.1"
     info    = { title = "Models - ${var.project}", version = "1.0", description = local.description }
     servers = [{ url = "${data.azurerm_api_management.this.gateway_url}/models/${var.project}" }]
-    paths = {
-      "/deployments/{deployment-id}/chat/completions" = {
-        post = {
-          operationId = "chat-completions"
-          summary     = "Chat completions"
-          description = "Chat completions with a platform model. `deployment-id` is the gateway model name: ${join(", ", [for n in keys(local.models) : "`${n}`"])}."
-          parameters = [
-            { name = "deployment-id", in = "path", required = true, description = "Gateway model name", schema = { type = "string", enum = keys(local.models) } },
-            { name = "api-version", in = "query", required = false, schema = { type = "string", default = var.inference_api_version } },
-          ]
-          requestBody = {
-            required = true
-            content = { "application/json" = {
-              schema = { type = "object", required = ["messages"], properties = {
-                messages   = { type = "array", items = { type = "object", properties = { role = { type = "string" }, content = { type = "string" } } } }
-                max_tokens = { type = "integer" }
+    paths = merge(
+      length(local.chat_models) == 0 ? {} : {
+        "/deployments/{deployment-id}/chat/completions" = {
+          post = {
+            operationId = "chat-completions"
+            summary     = "Chat completions"
+            description = "Chat completions with a platform chat model. `deployment-id` is the gateway model name: ${join(", ", [for n in local.chat_models : "`${n}`"])}."
+            parameters = [
+              { name = "deployment-id", in = "path", required = true, description = "Gateway model name", schema = { type = "string", enum = local.chat_models } },
+              { name = "api-version", in = "query", required = false, schema = { type = "string", default = var.inference_api_version } },
+            ]
+            requestBody = {
+              required = true
+              content = { "application/json" = {
+                schema = { type = "object", required = ["messages"], properties = {
+                  messages   = { type = "array", items = { type = "object", properties = { role = { type = "string" }, content = { type = "string" } } } }
+                  max_tokens = { type = "integer" }
+                } }
+                example = { messages = [{ role = "user", content = "Reply with the single word OK." }] }
               } }
-              example = { messages = [{ role = "user", content = "Reply with the single word OK." }] }
-            } }
-          }
-          responses = {
-            "200" = { description = "Chat completion (Azure OpenAI format)" }
-            "401" = { description = "Caller is not this project's Foundry identity" }
-            "404" = { description = "MODEL_NOT_ALLOWED: model not in the project's list" }
-            "429" = { description = "Token limit or daily quota reached" }
-            "503" = { description = "AI_ROUTE_SUSPENDED: model suspended by the kill switch" }
+            }
+            responses = local.model_responses
           }
         }
-      }
-    }
+      },
+      length(local.embedding_models) == 0 ? {} : {
+        "/deployments/{deployment-id}/embeddings" = {
+          post = {
+            operationId = "embeddings"
+            summary     = "Embeddings"
+            description = "Vectors from a platform embedding model. `deployment-id` is the gateway model name: ${join(", ", [for n in local.embedding_models : "`${n}` (${try(local.registry[n].embedding.dimensions, "?")} dimensions)"])}."
+            parameters = [
+              { name = "deployment-id", in = "path", required = true, description = "Gateway model name", schema = { type = "string", enum = local.embedding_models } },
+              { name = "api-version", in = "query", required = false, schema = { type = "string", default = var.inference_api_version } },
+            ]
+            requestBody = {
+              required = true
+              content = { "application/json" = {
+                schema = { type = "object", required = ["input"], properties = {
+                  input = { oneOf = [{ type = "string" }, { type = "array", items = { type = "string" } }] }
+                } }
+                example = { input = "hello world" }
+              } }
+            }
+            responses = local.model_responses
+          }
+        }
+      },
+    )
+  }
+
+  # Each model on the operation for its type (the gateway refuses the other with 400 OPERATION_NOT_SUPPORTED).
+  chat_models      = sort([for n, m in local.models : n if m.api != "embeddings"])
+  embedding_models = sort([for n, m in local.models : n if m.api == "embeddings"])
+  model_responses = {
+    "200" = { description = "Chat completion or embeddings (Azure OpenAI format)" }
+    "400" = { description = "OPERATION_NOT_SUPPORTED: chat model called on /embeddings or embedding model on /chat/completions" }
+    "401" = { description = "Caller is not this project's Foundry identity" }
+    "404" = { description = "MODEL_NOT_ALLOWED: model not in the project's list" }
+    "429" = { description = "Token limit or daily quota reached" }
+    "503" = { description = "AI_ROUTE_SUSPENDED: model suspended by the kill switch" }
   }
 }
