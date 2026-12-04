@@ -23,6 +23,7 @@
         <set-variable name="model-tpd" value="@(${m.tokens_per_day}L)" />
         <set-variable name="model-backend" value="${m.backend_id}" />
         <set-variable name="model-deployment" value="${m.deployment}" />
+        <set-variable name="model-api" value="${m.api}" />
 %{ for v in m.content_safety ~}
         <set-variable name="${v.name}" value="@(${v.value})" />
 %{ endfor ~}

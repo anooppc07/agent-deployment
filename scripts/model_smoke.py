@@ -138,6 +138,20 @@ def smoke_access(env, project):
         for model in (allowed if gateway_switch == "active" else []):
             if reg.get(model, {}).get("status") == "deprecated":
                 rows.append(f"| `{model}` | deprecated: still served; move to a newer model |")
+            if reg.get(model, {}).get("api") == "embeddings":
+                # An embedding model can't be an agent's model, and only the project's own Foundry identity may call
+                # the project's model API, so the pipeline checks the route and its access control: the embeddings
+                # operation exists for this model and refuses any other identity. The first real call is the
+                # project's own (an index build or a vectorizer), with the project's identity.
+                r = requests.post(f"{gateway_url}/deployments/{model}/embeddings", params={"api-version": "2024-10-21"},
+                                  headers={"Authorization": f"Bearer {token}"}, json={"input": "hello world"}, timeout=60)
+                ok = r.status_code == 401
+                dims = (reg.get(model, {}).get("embedding") or {}).get("dimensions")
+                rows.append(f"| Embedding model `{model}` ({dims}-dimension vectors): route `/embeddings`, another identity "
+                            f"| {'refused (401)' if ok else f'FAIL: {r.status_code}'} |")
+                if not ok:
+                    failed.append(model)
+                continue
             client.agents.create_version(agent_name=SMOKE_AGENT, definition=PromptAgentDefinition(
                 model=f"{connection}/{model}", instructions="You are a smoke test. Follow the user's instruction exactly."))
             for t in model_tests(model):
