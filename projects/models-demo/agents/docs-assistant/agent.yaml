@@ -6,6 +6,7 @@ description: Answers Azure and Microsoft questions from Microsoft Learn document
 owner: ai-platform-team
 model: platform-models/gpt-5.4-nano    # issue #21: evaluated against the live version on gpt-5.4-mini; pinned only if it passes and is approved
 instructions_file: instructions.md
+access: [gateway, foundry]               # either token: the agent app role, or the caller's Foundry role (then it runs as the caller)
 
 tools:
   - tool: ms-learn                         # a tool of this project (projects/models-demo/tools/ms-learn)

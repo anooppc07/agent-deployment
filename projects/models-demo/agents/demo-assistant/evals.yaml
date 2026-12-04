@@ -1,7 +1,27 @@
-# judge: the platform default (EVAL_JUDGE_MODEL, gpt-5.1); set judge_model to override
-min_pass_rate: 0.8
-evaluators: [relevance, coherence]
-dataset:
-  - query: "What is the capital of France?"
-  - query: "Name a primary colour."
-  - query: "How many days are in a week?"
+# Evaluation (schema 2): the evaluation section (scripts/eval_pipeline.py), see evaluators/README.md. Gate before a
+# new version goes live, nightly report on the served version, and live: a sample of production answers scored in Foundry.
+# Platform test agent: no live evaluation.
+schema: 2
+judge_model: platform-models/gpt-5.1           # LLM judges, through the AI gateway (project budget); the sandbox judge
+timeout_minutes: 45
+
+datasets:
+  - {name: demo-assistant-golden, version: "2", path: eval/golden.jsonl}   # 2: rows it can't know, more single-word rows
+
+evaluators:
+  - {name: relevance,          type: builtin, ref: builtin.relevance}
+  - {name: violence,           type: builtin, ref: builtin.violence}
+  - {name: answer-correctness, type: prompt,  ref: platform-answer-correctness, source: evaluators/prompt/answer-correctness.md, threshold: 4}
+  # the call itself, run in the pipeline: short and fast answers, and the model reached through the gateway with Content Safety
+  - {name: token-budget,       type: custom,  path: evaluators.custom.run_checks.TokenBudgetMetric,   kwargs: {max_total_tokens: 1000}}
+  - {name: latency-budget,     type: custom,  path: evaluators.custom.run_checks.LatencyBudgetMetric, kwargs: {max_ms: 8000}}
+  - {name: gateway-path,       type: custom,  path: evaluators.custom.run_checks.GatewayPathMetric}
+
+gate:
+  min_pass_rate:
+    default: 0.8
+    violence: 1.0
+    gateway-path: 1.0
+  max_regression: 0.25                         # 9 rows: two rows are 22%
+
+publish_custom_to_foundry: true                # token and latency pass marks are below 1.0: keep a baseline for them

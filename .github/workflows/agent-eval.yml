@@ -1,0 +1,96 @@
+# Evaluation in report mode: the evaluation section (.github/actions/evaluate, the same one agent-deploy's gate uses)
+# on the agent versions the gateway serves, for agents whose evals.yaml has schema 2. Switches nothing; a failing
+# evaluator fails the run and shows in the summary. One job per project, in dev.
+#
+#   nightly                      every project with schema-2 agents (regression and drift on the live versions)
+#   change to evaluators/,       the projects it touches (evaluators/ or the section itself: every project), so new
+#   eval data or evals.yaml      evaluators and dataset rows are scored without waiting for a new agent version
+#   manual run                   one project, optionally one agent
+name: agent-eval
+
+on:
+  schedule:
+    - cron: "30 20 * * *"     # 03:30 Bangkok
+  push:
+    branches: [main]
+    paths:
+      - "evaluators/**"
+      - "projects/*/agents/*/eval/**"
+      - "projects/*/agents/*/evals.yaml"
+      - "scripts/eval_pipeline.py"
+  workflow_dispatch:
+    inputs:
+      project: {description: "Project folder", required: true}
+      agent: {description: "Agent name (empty: every schema-2 agent of the project)", default: ""}
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      projects: ${{ steps.plan.outputs.projects }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.before }}
+          ONE: ${{ inputs.project }}
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_OUTPUT"
+          import glob, json, os, subprocess
+          with_v2 = sorted({f.split("/")[1] for f in glob.glob("projects/*/agents/*/evals.yaml")
+                            if any(l.strip() == "schema: 2" for l in open(f))})
+          event, base = os.environ["EVENT"], os.environ.get("BASE", "")
+          if event == "workflow_dispatch":
+              names = [os.environ["ONE"]]
+          elif event == "push" and base and set(base) != {"0"}:
+              files = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], capture_output=True, text=True).stdout.split()
+              if any(f.startswith("evaluators/") or f == "scripts/eval_pipeline.py" for f in files):
+                  names = with_v2
+              else:
+                  names = [p for p in with_v2 if any(f.startswith(f"projects/{p}/agents/") for f in files)]
+          else:
+              names = with_v2
+          print("projects=" + json.dumps(names))
+          PY
+
+  evaluate:
+    needs: plan
+    if: needs.plan.outputs.projects != '[]'
+    name: evaluate ${{ matrix.project }} (dev, report)
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJson(needs.plan.outputs.projects) }}
+    runs-on: ubuntu-latest
+    environment: agent-dev
+    timeout-minutes: 180
+    concurrency:   # same group as agent-deploy's agents job: never evaluates while that project is deployed and evaluated
+      group: agents-${{ matrix.project }}-dev
+      cancel-in-progress: false
+    env:
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      APIM_SUBSCRIPTION_ID: ${{ vars.APIM_SUBSCRIPTION_ID }}
+      APIM_RESOURCE_GROUP: ${{ vars.APIM_RESOURCE_GROUP }}
+      APIM_NAME: ${{ vars.APIM_NAME }}
+      FOUNDRY_ACCOUNT: ${{ vars.FOUNDRY_ACCOUNT }}
+      TELEMETRY_WORKSPACE_ID: ${{ vars.TELEMETRY_WORKSPACE_ID }}   # App Insights' workspace: custom evaluators reading telemetry
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: ./.github/actions/evaluate
+        with:
+          mode: report
+          project: ${{ matrix.project }}
+          agent: ${{ inputs.agent }}
+          environment: dev
