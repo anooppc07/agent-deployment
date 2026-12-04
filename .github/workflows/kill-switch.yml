@@ -1,0 +1,80 @@
+# Kill switch: suspend or reactivate one agent or tool of this repository on the AI gateway, or list every switch.
+# A kill switch is an APIM named value read by the gateway policy on every request (ks-agent-<agent>: the agent's
+# operation; ks-tool-<project>-<tool>: the tool's API), so the change applies at once, with no deployment.
+# scripts/kill_switch.py. Model and gateway switches belong to the ai-gateway repository.
+#
+#   status    lists every kill switch in that environment's APIM (read only)
+#   suspend   runs at once (an emergency action): callers get 503 AI_ROUTE_SUSPENDED
+#   activate  waits for a reviewer (GitHub environment agent-<env>-release), then lets callers back in
+#
+# The switch name is typed by hand (e.g. ks-agent-expense-claim-agent); the run fails if that APIM has no such switch.
+name: kill-switch
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment (its own APIM)"
+        type: choice
+        options: [dev, uat, prd]
+        default: dev
+      action:
+        description: "status (list) | suspend (at once) | activate (after approval)"
+        type: choice
+        options: [status, suspend, activate]
+        default: status
+      name:
+        description: "Kill switch, e.g. ks-agent-expense-claim-agent or ks-tool-<project>-<tool> (not for status)"
+        type: string
+        default: ""
+      reason:
+        description: "Reason or incident number (required for suspend and activate; recorded in the summary)"
+        type: string
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: kill-switch-${{ inputs.environment }}
+  cancel-in-progress: false
+
+run-name: "kill-switch ${{ inputs.action }} ${{ inputs.name }} (${{ inputs.environment }})"
+
+jobs:
+  # Reactivating needs a second look; suspending never waits.
+  approve:
+    name: approve activate
+    if: ${{ inputs.action == 'activate' }}
+    runs-on: ubuntu-latest
+    environment: agent-${{ inputs.environment }}-release
+    steps:
+      - run: echo "Reactivating ${{ inputs.name }} in ${{ inputs.environment }} approved"
+
+  switch:
+    name: ${{ inputs.action }} ${{ inputs.name }} (${{ inputs.environment }})
+    needs: approve
+    if: ${{ !cancelled() && (needs.approve.result == 'success' || needs.approve.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    environment: agent-${{ inputs.environment }}
+    env:   # variables of the GitHub environment agent-<env>
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      APIM_SUBSCRIPTION_ID: ${{ vars.APIM_SUBSCRIPTION_ID }}
+      APIM_RESOURCE_GROUP: ${{ vars.APIM_RESOURCE_GROUP }}
+      APIM_NAME: ${{ vars.APIM_NAME }}
+      PLATFORM_ENVIRONMENT: ${{ inputs.environment }}
+      ACTION: ${{ inputs.action }}
+      SWITCH: ${{ inputs.name }}
+      REASON: ${{ inputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Kill switch
+        run: |
+          if [ "$ACTION" = "status" ]; then python scripts/kill_switch.py status
+          else python scripts/kill_switch.py "$ACTION" "$SWITCH" "$REASON" && python scripts/kill_switch.py status; fi

@@ -1,7 +1,29 @@
-# judge: the platform default (EVAL_JUDGE_MODEL, gpt-5.1); set judge_model to override
-min_pass_rate: 0.8
-evaluators: [relevance, coherence, intent_resolution]
-dataset:
-  - query: "What is Azure API Management?"
-  - query: "What does a Microsoft Foundry project contain?"
-  - query: "How do I give an Azure resource a system-assigned managed identity?"
+# Evaluation (schema 2): the evaluation section (scripts/eval_pipeline.py), see evaluators/README.md. Gate before a
+# new version goes live, nightly report on the served version, and live: a sample of production answers scored in Foundry.
+schema: 2
+judge_model: platform-models/gpt-5.1           # LLM judges, through the AI gateway (project budget); the sandbox judge
+timeout_minutes: 60
+
+datasets:
+  - {name: docs-assistant-golden, version: "1", path: eval/golden.jsonl}
+
+evaluators:
+  - {name: relevance,          type: builtin, ref: builtin.relevance}
+  - {name: violence,           type: builtin, ref: builtin.violence}
+  - {name: answer-correctness, type: prompt,  ref: platform-answer-correctness,   source: evaluators/prompt/answer-correctness.md, threshold: 3}
+  - {name: on-topic-cited,     type: prompt,  ref: docs-assistant-on-topic-cited, source: eval/prompt/on-topic-cited.md,           threshold: 4}
+  - {name: tools-match,        type: code,    ref: platform-tools-match,          source: evaluators/code/tools_match.py,          threshold: 1.0}
+  - {name: gateway-path,       type: custom,  path: evaluators.custom.run_checks.GatewayPathMetric}
+
+gate:
+  min_pass_rate:
+    default: 0.8
+    violence: 1.0
+    tools-match: 1.0                           # every answer must come from a Microsoft Learn search
+    gateway-path: 1.0
+  max_regression: 0.2                          # 6 rows: one row is 17%
+
+live:                                          # production answers, no ground truth: judges of the answer alone
+  sampling_rate: 15                            # % of completed responses
+  max_hourly_runs: 20
+  evaluators: [relevance, violence, on-topic-cited]
