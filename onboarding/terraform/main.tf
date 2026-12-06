@@ -51,6 +51,12 @@ resource "terraform_data" "validated" {
       error_message = "Retired on the gateway, remove from models.allowed: ${join(", ", [for n in keys(local.allowed) : "${n} (replaced by ${try(local.registry[n].governance.lifecycle.retirement.replacement, "?")})" if try(local.registry[n].lifecycle, "") == "retired"])}."
     }
     precondition {
+      # A project adopts only a model approved for use (approval 2: validated), or one still in use while it retires.
+      # An onboarded model is still being evaluated by the platform and can't be added yet.
+      condition     = alltrue([for n in keys(local.allowed) : !contains(keys(local.registry), n) || contains(["validated", "retiring", "retired"], try(local.registry[n].lifecycle, ""))])
+      error_message = "Not approved for use yet (the platform's evaluation and approval 2 make a model validated): ${join(", ", [for n in keys(local.allowed) : "${n} (${try(local.registry[n].lifecycle, "no lifecycle")})" if contains(keys(local.registry), n) && !contains(["validated", "retiring", "retired"], try(local.registry[n].lifecycle, ""))])}."
+    }
+    precondition {
       condition     = alltrue([for n, st in local.model_status : contains(["available", "evaluating"], st)])
       error_message = "models.allowed[].status must be available (default) or evaluating."
     }
