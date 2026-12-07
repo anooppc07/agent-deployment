@@ -311,6 +311,52 @@ def tool_registry(key):
     return json.loads(r.json()["properties"]["value"])
 
 
+def score_models(p):
+    """Classic ML models the project may use (project.yaml models.allowed entries with calls limits: api score on the
+    gateway). Agents call them as an OpenAPI tool, never as their model."""
+    return {x["name"] for x in ((p.get("models") or {}).get("allowed") or []) if "calls_per_minute" in x}
+
+
+def model_tool(p, a, x):
+    """An agent's classic ML model (agent.yaml tools: - model: <name>) as a Foundry OpenAPI tool: the model's score
+    operation on the project's model API (models/<project>/deployments/<model>/score), through the OpenAPI connection
+    use-case onboarding creates (<connection>-score: the project's managed identity, the same identity and audience as
+    the model connection). The gateway applies the model's kill switch, the project's call limits and routes to the
+    team's endpoint with its own identity. columns (optional) describes the model's input for the agent's model."""
+    name = x["model"]
+    conn = (p.get("models") or {}).get("connection", "platform-models")
+    connection_id = (f"/subscriptions/{env('FOUNDRY_SUBSCRIPTION_ID')}/resourceGroups/{env('FOUNDRY_RESOURCE_GROUP')}"
+                     f"/providers/Microsoft.CognitiveServices/accounts/{env('FOUNDRY_ACCOUNT')}"
+                     f"/projects/{foundry_project(p)}/connections/{conn}-score")
+    columns = x.get("columns") or []
+    about = x.get("description") or f"Predictions from the classic ML model {name}."
+    spec = {
+        "openapi": "3.0.1",
+        "info": {"title": f"{name} (classic ML model, through the AI gateway)", "version": "1.0"},
+        "servers": [{"url": f"https://{env('APIM_NAME')}.azure-api.net/models/{p['folder']}"}],
+        "paths": {f"/deployments/{name}/score": {"post": {
+            "operationId": re.sub(r"[^A-Za-z0-9_]", "_", f"score_{name}"),
+            "summary": about,
+            "description": about + " Send one row per case in input_data: columns (the feature names"
+                           + (f", in this order: {', '.join(columns)}" if columns else "")
+                           + ") and data (one list of values per row, in the same order). The answer is a list with "
+                           "one prediction per row (for a classifier: the probability of each class).",
+            "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                "type": "object", "required": ["input_data"], "properties": {"input_data": {
+                    "type": "object", "required": ["columns", "data"], "properties": {
+                        "columns": ({"type": "array", "items": {"type": "string", "enum": columns}} if columns
+                                    else {"type": "array", "items": {"type": "string"}}),
+                        "data": {"type": "array", "items": {"type": "array", "items": {
+                            "anyOf": [{"type": "number"}, {"type": "string"}]}}}}}}}}}},
+            "responses": {"200": {"description": "One prediction per row"},
+                          "429": {"description": "The project's call limit for this model is reached"},
+                          "503": {"description": "The model is suspended by the platform kill switch"}}}}},
+    }
+    return {"type": "openapi", "openapi": {
+        "name": re.sub(r"[^A-Za-z0-9_]", "_", name), "description": about, "spec": spec,
+        "auth": {"type": "project_connection", "security_scheme": {"project_connection_id": connection_id}}}}
+
+
 def mcp_tools(p, a, registry=None):
     """The agent's tools (agent.yaml tools:) as Foundry MCP tool definitions. Foundry calls the gateway endpoint with
     the agent's own identity through the connection (AgenticIdentityToken); the gateway checks its tool role. Exposed tools and their impact come from the gateway registry
@@ -319,6 +365,9 @@ def mcp_tools(p, a, registry=None):
     never is refused for write tools."""
     out = []
     for x in a.get("tools") or []:
+        if "model" in x:   # a classic ML model: an OpenAPI tool on the project's model API
+            out.append(model_tool(p, a, x))
+            continue
         key = tool_key(p["folder"], x["tool"])
         t = p["tools"][key]
         entry = (registry or {}).get(key) or {}
@@ -384,6 +433,15 @@ def validate_models(n, p):
     if not allowed:
         errors.append(f"{n}: models.allowed lists no models")
     for x in allowed:
+        if "calls_per_minute" in x or "calls_per_day" in x:   # a classic ML model (api score): calls, no tokens
+            cpm, cpd = x.get("calls_per_minute"), x.get("calls_per_day")
+            if not x.get("name") or not isinstance(cpm, int) or not isinstance(cpd, int) or cpm <= 0 or cpd < cpm:
+                errors.append(f"{n}: models.allowed entry {x.get('name')!r} (classic ML) needs name, calls_per_minute > 0 "
+                              "and calls_per_day >= calls_per_minute")
+            if "tokens_per_minute" in x or "tokens_per_day" in x or x.get("content_safety") is not None:
+                errors.append(f"{n}: models.allowed entry {x.get('name')!r}: a classic ML model has calls limits only "
+                              "(no tokens, no content_safety)")
+            continue
         tpm, tpd = x.get("tokens_per_minute"), x.get("tokens_per_day")
         if not x.get("name") or not isinstance(tpm, int) or not isinstance(tpd, int) or tpm <= 0 or tpd < tpm:
             errors.append(f"{n}: models.allowed entry {x.get('name')!r} needs name, tokens_per_minute > 0 and "
@@ -414,7 +472,7 @@ def validate_models(n, p):
             elif isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= CONTENT_SAFETY_DEFAULTS[k]:
                 errors.append(f"{n}: {scope}.{k} must be a whole number from 0 to {CONTENT_SAFETY_DEFAULTS[k]} "
                               "(platform default; lower blocks more, settings can only be stricter)")
-    usable = {f"{conn}/{x.get('name')}" for x in allowed}
+    usable = {f"{conn}/{x.get('name')}" for x in allowed if "calls_per_minute" not in x and "calls_per_day" not in x}
     for a in p["agents"]:
         if a.get("model") not in usable:
             errors.append(f"{n}/{a['folder']}: model {a.get('model')!r} must be one of {sorted(usable)} "
@@ -579,9 +637,19 @@ def validate_tools(n, p):
         errors.append(f"{n}: tools.use lists a tool twice")
     for a in p["agents"]:
         for x in a.get("tools") or []:
-            s = f"{n}/{a['folder']}: tools[{x.get('tool')}]"
+            s = f"{n}/{a['folder']}: tools[{x.get('tool') or x.get('model')}]"
             if a["kind"] != "prompt":
                 errors.append(f"{s}: tools: is for prompt agents; a hosted agent's code calls its tools itself")
+                continue
+            if "model" in x:   # a classic ML model the project may use (models.allowed with calls limits)
+                if "tool" in x:
+                    errors.append(f"{s}: an entry is either - tool: or - model:, not both")
+                elif x["model"] not in score_models(p):
+                    errors.append(f"{s}: add {x['model']} to project.yaml models.allowed with calls_per_minute and "
+                                  f"calls_per_day first (a classic ML model); classic ML models allowed: "
+                                  f"{sorted(score_models(p)) or 'none'}")
+                elif not isinstance(x.get("columns", []), list):
+                    errors.append(f"{s}: columns must be a list of the model's input feature names")
                 continue
             key = tool_key(n, x.get("tool"))
             if key not in p["tools"]:
@@ -857,7 +925,7 @@ def deploy(name):
     refuse_embedding_models(p)
     project = AIProjectClient(endpoint=p["foundry_project_endpoint"], credential=cred)
     # Exposed tools and their impact, from the gateway registry (any repository's tools), for the agents' tools: lists.
-    used = {tool_key(name, x["tool"]) for a in p["agents"] for x in a.get("tools") or []}
+    used = {tool_key(name, x["tool"]) for a in p["agents"] for x in a.get("tools") or [] if "tool" in x}
     registry = {k: tool_registry(k) for k in sorted(used)}
     state = {}
     for a in p["agents"]:
@@ -1320,7 +1388,7 @@ def agent_operation_doc(p, a):
         path, _, note = rest.partition(" (")
         return f"- `{method} {base}/{path}`" + (f" ({note}" if note else "")
     usage = "\n".join(line(x) for x in agent_paths(a))
-    tools = ("\n\n**Tools:** " + ", ".join(f"`{x['tool']}`" for x in a["tools"])) if a.get("tools") else ""
+    tools = ("\n\n**Tools:** " + ", ".join(f"`{x['tool']}`" if "tool" in x else f"`{x['model']}` (classic ML model)" for x in a["tools"])) if a.get("tools") else ""
     project, app = p["folder"], env("AGENTS_APP_ID")
     role = f"the role `agent.{project}.{a['name']}` (or `agent.{project}.all`) on the AI gateway's agent app"
     who = {
@@ -1482,7 +1550,7 @@ def remind_agent_roles(name):
             f"(`{env('AGENTS_APP_ID')}`). New agent? An owner of the agent app creates its role: "
             f"`python3 scripts/agent_pipeline.py roles {name}` (README: Access to agents).")
     p = load_project(name)
-    uses = [(a["name"], "tool." + tool_key(name, x["tool"]).replace("/", ".")) for a in p["agents"] for x in a.get("tools") or []]
+    uses = [(a["name"], "tool." + tool_key(name, x["tool"]).replace("/", ".")) for a in p["agents"] for x in a.get("tools") or [] if "tool" in x]
     if uses:
         summary(f"**{name}**: tool calls are authorized per agent. Each agent's own identity "
                 f"(`{env('FOUNDRY_ACCOUNT')}-{foundry_project(p)}-<agent>-AgentIdentity` in Entra) needs the tool's "

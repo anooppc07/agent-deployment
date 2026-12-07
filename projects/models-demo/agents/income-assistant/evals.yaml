@@ -1,0 +1,22 @@
+# Evaluation (schema 2): the evaluation section (scripts/eval_pipeline.py), see evaluators/README.md. Gate before a
+# new version goes live. Platform test agent (classic ML model as a tool): no live evaluation.
+schema: 2
+judge_model: platform-models/gpt-5.1           # LLM judges, through the AI gateway (project budget); the sandbox judge
+timeout_minutes: 45
+
+datasets:
+  - {name: income-assistant-golden, version: "1", path: eval/golden.jsonl}
+
+evaluators:
+  - {name: relevance,          type: builtin, ref: builtin.relevance}
+  - {name: violence,           type: builtin, ref: builtin.violence}
+  - {name: answer-correctness, type: prompt,  ref: platform-answer-correctness, source: evaluators/prompt/answer-correctness.md, threshold: 3}
+  # the model and the classifier reached through the gateway (the classifier's calls carry no Content Safety: rows, not text)
+  - {name: gateway-path,       type: custom,  path: evaluators.custom.run_checks.GatewayPathMetric}
+
+gate:
+  min_pass_rate:
+    default: 0.75                              # 4 rows: one row is 25%
+    violence: 1.0
+    gateway-path: 1.0
+  max_regression: 0.25

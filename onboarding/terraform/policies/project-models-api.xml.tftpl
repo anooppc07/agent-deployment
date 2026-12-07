@@ -24,6 +24,10 @@
         <set-variable name="model-backend" value="${m.backend_id}" />
         <set-variable name="model-deployment" value="${m.deployment}" />
         <set-variable name="model-api" value="${m.api}" />
+%{ if m.api == "score" ~}
+        <set-variable name="model-cpm" value="@(${m.calls_per_minute})" />
+        <set-variable name="model-cpd" value="@(${m.calls_per_day})" />
+%{ endif ~}
 %{ for v in m.content_safety ~}
         <set-variable name="${v.name}" value="@(${v.value})" />
 %{ endfor ~}

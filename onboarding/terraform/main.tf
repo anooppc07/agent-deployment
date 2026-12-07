@@ -61,19 +61,30 @@ resource "terraform_data" "validated" {
       error_message = "models.allowed[].status must be available (default) or evaluating."
     }
     precondition {
-      condition     = alltrue([for n, st in local.model_status : st != "evaluating" || local.allowed[n].tokens_per_minute <= local.evaluating_tpm_cap])
+      condition     = alltrue([for n, st in local.model_status : st != "evaluating" || contains(local.score_models, n) || try(local.allowed[n].tokens_per_minute, 0) <= local.evaluating_tpm_cap])
       error_message = "A model with status evaluating gets at most ${local.evaluating_tpm_cap} tokens per minute: it's for the project's evaluation only."
     }
     precondition {
-      condition     = alltrue([for n, m in local.allowed : m.tokens_per_minute > 0 && m.tokens_per_day >= m.tokens_per_minute])
-      error_message = "Each allowed model needs tokens_per_minute > 0 and tokens_per_day >= tokens_per_minute."
+      condition     = alltrue([for n, m in local.allowed : contains(local.score_models, n) || (try(m.tokens_per_minute, 0) > 0 && try(m.tokens_per_day, 0) >= try(m.tokens_per_minute, 0))])
+      error_message = "Each allowed chat or embedding model needs tokens_per_minute > 0 and tokens_per_day >= tokens_per_minute."
+    }
+    precondition {
+      # A classic ML model (api score) has no tokens: its limits are calls.
+      condition     = alltrue([for n in local.score_models : try(local.allowed[n].calls_per_minute, 0) > 0 && try(local.allowed[n].calls_per_day, 0) >= try(local.allowed[n].calls_per_minute, 0)])
+      error_message = "Each allowed classic ML model (api score) needs calls_per_minute > 0 and calls_per_day >= calls_per_minute (no tokens): ${join(", ", local.score_models)}."
     }
     precondition {
       condition = alltrue([
-        for n, m in local.allowed : !contains(keys(local.registry), n) ||
-        local.allocated_by_others[n] + m.tokens_per_minute <= try(local.registry[n].capacity_tpm, 0)
+        for n in local.score_models : local.calls_allocated_by_others[n] + try(local.allowed[n].calls_per_minute, 0) <= try(local.registry[n].capacity_cpm, 0)
       ])
-      error_message = "Not enough capacity: ${join("; ", [for n, m in local.allowed : "${n} asks ${m.tokens_per_minute} TPM, free ${try(local.registry[n].capacity_tpm, 0) - local.allocated_by_others[n]}" if contains(keys(local.registry), n)])}."
+      error_message = "Not enough capacity: ${join("; ", [for n in local.score_models : "${n} asks ${try(local.allowed[n].calls_per_minute, 0)} calls per minute, free ${try(local.registry[n].capacity_cpm, 0) - local.calls_allocated_by_others[n]}"])}."
+    }
+    precondition {
+      condition = alltrue([
+        for n, m in local.allowed : !contains(keys(local.registry), n) || contains(local.score_models, n) ||
+        local.allocated_by_others[n] + try(m.tokens_per_minute, 0) <= try(local.registry[n].capacity_tpm, 0)
+      ])
+      error_message = "Not enough capacity: ${join("; ", [for n, m in local.allowed : "${n} asks ${try(m.tokens_per_minute, 0)} TPM, free ${try(local.registry[n].capacity_tpm, 0) - local.allocated_by_others[n]}" if contains(keys(local.registry), n) && !contains(local.score_models, n)])}."
     }
   }
 }
@@ -160,6 +171,8 @@ resource "azurerm_api_management_named_value" "limit" {
     model             = each.key
     tokens_per_minute = each.value.tokens_per_minute
     tokens_per_day    = each.value.tokens_per_day
+    calls_per_minute  = each.value.calls_per_minute
+    calls_per_day     = each.value.calls_per_day
   })
   secret = false
   tags   = ["model-limit"]
@@ -199,11 +212,38 @@ resource "azapi_resource" "connection" {
         deploymentInPath    = "true"
         inferenceAPIVersion = var.inference_api_version
         # Static model list (no discovery calls): only the models this project is allowed to use.
+        # A classic ML model (api score) can't be an agent's model: agents call it as an OpenAPI tool (below).
         models = jsonencode([for m in values(local.models) : {
           name       = m.name
           properties = { model = { name = m.model, version = m.version, format = m.format } }
-        }])
+        } if m.api != "score"])
       }
+    }
+  }
+
+  depends_on = [azurerm_api_management_api_policy.models, azapi_resource.foundry_project]
+}
+
+## Classic ML models as agent tools: an OpenAPI connection to the project's model API, with the project's managed
+## identity (same identity and audience as the model connection, so the gateway's caller check is the same). An agent
+## lists the model in agent.yaml tools (- model: <name>); the agent pipeline attaches the model's score operation as an
+## OpenAPI tool through this connection.
+
+resource "azapi_resource" "score_connection" {
+  for_each                  = length(local.score_models) > 0 ? toset(["${local.connection}-score"]) : toset([])
+  type                      = "Microsoft.CognitiveServices/accounts/projects/connections@2025-06-01"
+  name                      = each.key
+  parent_id                 = local.project_id
+  schema_validation_enabled = false
+
+  body = {
+    properties = {
+      category      = "OpenAPI"
+      authType      = "ProjectManagedIdentity"
+      target        = "${data.azurerm_api_management.this.gateway_url}/models/${var.project}"
+      audience      = "https://cognitiveservices.azure.com"
+      isSharedToAll = false
+      metadata      = { type = "openapi" }
     }
   }
 
