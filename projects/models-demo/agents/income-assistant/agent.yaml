@@ -1,0 +1,23 @@
+# Prompt agent with a classic ML model as a tool: estimates whether a person's income is over 50K with the team's
+# model income-clf-v2 (Azure ML endpoint), called through the AI gateway like every platform model.
+name: income-assistant
+display_name: Income estimate assistant
+description: Estimates the chance that a person's yearly income is over 50K, with the classic ML model income-clf-v2.
+owner: ai-platform-team
+model: platform-models/gpt-5.4-nano    # the agent's own model (the "brain"); the classifier is its tool
+instructions_file: instructions.md
+access: [foundry]                        # the caller's own Foundry role decides (their Foundry token is forwarded)
+
+tools:
+  - model: income-clf-v2                 # a classic ML model the project may use (project.yaml models.allowed, calls)
+    description: Estimates the probability that a person's yearly income is over 50K (UCI Adult census model).
+    columns: [age, education-num, capital-gain, capital-loss, hours-per-week, workclass, education, marital-status,
+              occupation, relationship, race, sex, native-country]
+
+gateway:
+  rate_limit_per_minute: 30
+  quota_per_day: 500
+
+docs_file: docs.md
+tests_file: tests.yaml
+evals_file: evals.yaml

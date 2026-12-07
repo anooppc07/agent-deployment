@@ -54,13 +54,17 @@ class GatewayPathMetric(_Metric):
         # the agent retries). Only the requests the gateway let through must carry both checks.
         throttled = [s for s in gateway if str(s.get("result_code")) == "429"]
         served = [s for s in gateway if str(s.get("result_code")) != "429"]
+        # A classic ML model called as a tool (.../deployments/<model>/score): rows, not text, so the gateway runs no
+        # Content Safety on it. It must still go through the gateway and succeed.
+        scored = [s for s in served if str(s.get("name", "")).rstrip("/").endswith("/score")]
+        checked = [s for s in served if s not in scored]
         problems = []
         if not spans:
             problems.append("no telemetry found for the call")
         elif turns and not gateway:
             problems.append("model calls without a gateway request")
-        if served and (shield < len(served) or analyze < len(served)):
-            problems.append(f"{len(served)} gateway model requests let through, Content Safety checks: "
+        if checked and (shield < len(checked) or analyze < len(checked)):
+            problems.append(f"{len(checked)} gateway model requests let through, Content Safety checks: "
                             f"{shield} shieldPrompt, {analyze} analyze")
         failed = [s for s in served if str(s.get("result_code")) not in ("200", "201")]
         if failed:
@@ -69,4 +73,5 @@ class GatewayPathMetric(_Metric):
             problems.append(f"all {len(gateway)} gateway model requests were refused by the token limit (429)")
         note = f"; {len(throttled)} more refused by the token limit (429) and retried" if throttled else ""
         return self._done(not problems, "; ".join(problems) or
-                          f"{len(served)} model call(s) through the gateway, each checked by Content Safety{note}")
+                          f"{len(checked)} model call(s) through the gateway, each checked by Content Safety"
+                          + (f", {len(scored)} classic ML model call(s) through the gateway" if scored else "") + note)

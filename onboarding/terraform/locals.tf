@@ -68,8 +68,14 @@ locals {
     if startswith(name, "model-limit-") && try(jsondecode(p.value).project, "") != var.project
   ]
   allocated_by_others = {
-    for m in keys(local.allowed) : m => sum(concat([0], [for o in local.others : o.tokens_per_minute if o.model == m]))
+    for m in keys(local.allowed) : m => sum(concat([0], [for o in local.others : try(o.tokens_per_minute, 0) if o.model == m]))
   }
+  # The same for classic ML models (api score): calls per minute already given to other projects.
+  calls_allocated_by_others = {
+    for m in keys(local.allowed) : m => sum(concat([0], [for o in local.others : try(o.calls_per_minute, 0) if o.model == m]))
+  }
+  # Allowed models that are classic ML (api score): limits in calls, used by agents as an OpenAPI tool, not as their model.
+  score_models = sort([for n in keys(local.allowed) : n if try(local.registry[n].api, "") == "score"])
 
   # Content safety (shared fragment model-content-safety), resolved per model: the model's own setting
   # (models.allowed[].content_safety), else the project's (models.content_safety), else the platform default, which
@@ -96,18 +102,21 @@ locals {
   }
 
   # Everything the policy needs per allowed model; registry values only, nothing typed in the project.
+  # Limits: tokens for chat and embedding models, calls (per minute, per day) for a classic ML model (api score).
   models = {
     for name, m in local.allowed : name => {
       name              = name
       api               = try(local.registry[name].api, "openai") # "embeddings" for embedding models
       backend_id        = try(local.registry[name].backend_id, "")
-      deployment        = try(local.registry[name].deployment, "")
+      deployment        = try(local.registry[name].deployment, null) != null ? local.registry[name].deployment : ""
       kill_switch       = try(local.registry[name].kill_switch, "")
       model             = try(local.registry[name].model, "")
       version           = try(local.registry[name].version, "")
       format            = try(local.registry[name].format, "OpenAI")
-      tokens_per_minute = m.tokens_per_minute
-      tokens_per_day    = m.tokens_per_day
+      tokens_per_minute = try(m.tokens_per_minute, 0)
+      tokens_per_day    = try(m.tokens_per_day, 0)
+      calls_per_minute  = try(m.calls_per_minute, 0)
+      calls_per_day     = try(m.calls_per_day, 0)
       content_safety = [
         for k, v in merge(local.content_safety_project, local.content_safety_models[name], local.content_safety_judge[name]) : {
           name  = "cs-${replace(k, "_", "-")}"
@@ -123,11 +132,11 @@ locals {
     "",
     "Agents in the project use them as `${local.connection}/<model>`. Foundry calls this API with the project's managed identity; no subscription key is used and no other caller is accepted.",
     "",
-    "| Model | Use in an agent | Tokens per minute | Tokens per day | Region | Content safety |",
+    "| Model | Use in an agent | Per minute | Per day | Region | Content safety |",
     "|---|---|---|---|---|---|",
-    ], [for n, m in local.models : "| **${n}**: ${try(local.registry[n].summary, "")} | `${local.connection}/${n}` | ${m.tokens_per_minute} | ${m.tokens_per_day} | ${try(local.registry[n].region, "")} | ${try(local.registry[n].guardrail, "")} |"], [
+    ], [for n, m in local.models : m.api == "score" ? "| **${n}**: ${try(local.registry[n].summary, "")} | tool (`/deployments/${n}/score`) | ${m.calls_per_minute} calls | ${m.calls_per_day} calls | ${try(local.registry[n].region, "")} | none (rows, not text) |" : "| **${n}**: ${try(local.registry[n].summary, "")} | `${local.connection}/${n}` | ${m.tokens_per_minute} | ${m.tokens_per_day} | ${try(local.registry[n].region, "")} | ${try(local.registry[n].guardrail, "")} |"], [
     "",
-    "**Responses:** `400 OPERATION_NOT_SUPPORTED` chat model on `/embeddings` or embedding model on `/chat/completions` · `401` caller is not this project · `404 MODEL_NOT_ALLOWED` model not in the project's list · `429` token limit reached (see `x-ratelimit-remaining-tokens`) · `503 AI_ROUTE_SUSPENDED` model suspended by the platform kill switch.",
+    "**Responses:** `400 OPERATION_NOT_SUPPORTED` the operation doesn't match the model's type (chat, embeddings, score) · `401` caller is not this project · `404 MODEL_NOT_ALLOWED` model not in the project's list · `429` token limit reached (see `x-ratelimit-remaining-tokens`) · `503 AI_ROUTE_SUSPENDED` model suspended by the platform kill switch.",
   ]))
 
   openapi = {
@@ -182,18 +191,39 @@ locals {
           }
         }
       },
+      # Classic ML models (api score): one path per model, rows in the MLflow input format, probabilities back.
+      { for n in local.score_models : "/deployments/${n}/score" => {
+        post = {
+          operationId = "score-${replace(n, ".", "-")}"
+          summary     = "Score with ${n}"
+          description = "Predictions from the classic ML model `${n}` (${try(local.registry[n].summary, "")}), on its team's endpoint through the gateway. Rows in the MLflow input format; the answer is a list, one prediction per row (class probabilities for a classifier)."
+          requestBody = {
+            required = true
+            content = { "application/json" = {
+              schema = { type = "object", required = ["input_data"], properties = {
+                input_data = { type = "object", required = ["columns", "data"], properties = {
+                  columns = { type = "array", items = { type = "string" } }
+                  index   = { type = "array", items = { type = "integer" } }
+                  data    = { type = "array", items = { type = "array", items = { anyOf = [{ type = "number" }, { type = "string" }] } } }
+                } }
+              } }
+            } }
+          }
+          responses = local.model_responses
+        }
+      } },
     )
   }
 
   # Each model on the operation for its type (the gateway refuses the other with 400 OPERATION_NOT_SUPPORTED).
-  chat_models      = sort([for n, m in local.models : n if m.api != "embeddings"])
+  chat_models      = sort([for n, m in local.models : n if !contains(["embeddings", "score"], m.api)])
   embedding_models = sort([for n, m in local.models : n if m.api == "embeddings"])
   model_responses = {
     "200" = { description = "Chat completion or embeddings (Azure OpenAI format)" }
-    "400" = { description = "OPERATION_NOT_SUPPORTED: chat model called on /embeddings or embedding model on /chat/completions" }
+    "400" = { description = "OPERATION_NOT_SUPPORTED: the operation doesn't match the model's type (chat, embeddings, score)" }
     "401" = { description = "Caller is not this project's Foundry identity" }
     "404" = { description = "MODEL_NOT_ALLOWED: model not in the project's list" }
-    "429" = { description = "Token limit or daily quota reached" }
+    "429" = { description = "Token or call limit, or daily quota, reached" }
     "503" = { description = "AI_ROUTE_SUSPENDED: model suspended by the kill switch" }
   }
 }

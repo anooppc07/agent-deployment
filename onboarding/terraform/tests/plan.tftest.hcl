@@ -407,3 +407,72 @@ run "connects_its_own_tool" {
     error_message = "A project's own tool keeps the connection name <project>-<tool>."
   }
 }
+
+run "routes_a_classic_ml_model_as_a_tool" {
+  command = plan
+
+  variables {
+    project      = "score-fixture" # tests/fixtures: gpt-5-mini (chat) and income-clf-v2 (api score, calls)
+    projects_dir = "tests/fixtures/projects"
+  }
+
+  override_data {
+    target = data.azapi_resource_list.named_values
+    values = {
+      output = {
+        value = [
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-income-clf-v2", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"income-clf-v2\",\"api\":\"score\",\"backend_id\":\"connected-income-clf-v2\",\"deployment\":null,\"kill_switch\":\"ks-model-income-clf-v2\",\"model\":\"azureml:income-classifier:2\",\"version\":\"2\",\"format\":\"MLflow\",\"capacity_tpm\":1000,\"capacity_cpm\":1000}" } },
+          { name = "model-limit-other-income-clf-v2", properties = { value = "{\"project\":\"other\",\"model\":\"income-clf-v2\",\"calls_per_minute\":900,\"calls_per_day\":1000}" } },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition     = strcontains(regex("(?s)&quot;income-clf-v2&quot;\\)\">.*?</when>", azurerm_api_management_api_policy.models.xml_content), "<set-variable name=\"model-cpm\" value=\"@(60)\" />")
+    error_message = "A score model's branch sets its calls per minute (model-cpm)."
+  }
+  assert {
+    condition     = strcontains(regex("(?s)&quot;income-clf-v2&quot;\\)\">.*?</when>", azurerm_api_management_api_policy.models.xml_content), "<set-variable name=\"model-api\" value=\"score\" />")
+    error_message = "A score model's branch sets model-api score, so the gateway routes it to /score."
+  }
+  assert {
+    condition     = [for m in jsondecode(azapi_resource.connection.body.properties.metadata.models) : m.name] == ["gpt-5-mini"]
+    error_message = "A score model can't be an agent's model: the model connection lists only gpt-5-mini."
+  }
+  assert {
+    condition     = azapi_resource.score_connection["score-models-score"].body.properties.category == "OpenAPI" && azapi_resource.score_connection["score-models-score"].body.properties.authType == "ProjectManagedIdentity"
+    error_message = "Agents call a score model through an OpenAPI connection with the project's managed identity."
+  }
+  assert {
+    condition     = azapi_resource.score_connection["score-models-score"].body.properties.target == "https://apim.azure-api.net/models/score-fixture"
+    error_message = "The OpenAPI connection targets the project's model API."
+  }
+}
+
+run "rejects_a_score_model_over_capacity" {
+  command = plan
+
+  variables {
+    project      = "score-fixture"
+    projects_dir = "tests/fixtures/projects"
+  }
+
+  override_data {
+    target = data.azapi_resource_list.named_values
+    values = {
+      output = {
+        value = [
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-income-clf-v2", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"income-clf-v2\",\"api\":\"score\",\"backend_id\":\"c\",\"kill_switch\":\"ks2\",\"model\":\"azureml:income-classifier:2\",\"version\":\"2\",\"format\":\"MLflow\",\"capacity_tpm\":1000,\"capacity_cpm\":1000}" } },
+          { name = "model-limit-other-income-clf-v2", properties = { value = "{\"project\":\"other\",\"model\":\"income-clf-v2\",\"calls_per_minute\":980,\"calls_per_day\":1000}" } },
+        ]
+      }
+    }
+  }
+
+  expect_failures = [terraform_data.validated]
+}

@@ -1,0 +1,22 @@
+# Test fixture (tests/plan.tftest.hcl): a project that uses a classic ML model (api score) as an agent tool, next to
+# a chat model.
+name: score-fixture
+environments: [dev]
+display_name: Classic ML fixture
+owner: ai-platform-team
+foundry:
+  project: score-foundry
+gateway:
+  path: ai/score-fixture
+  product: agents-sandbox
+  rate_limit_per_minute: 60
+  quota_per_day: 1000
+models:
+  connection: score-models
+  allowed:
+    - name: gpt-5-mini
+      tokens_per_minute: 1000
+      tokens_per_day: 10000
+    - name: income-clf-v2     # classic ML: limits in calls, used by agents as a tool
+      calls_per_minute: 60
+      calls_per_day: 2000

@@ -10,7 +10,10 @@ output "connection" {
 
 output "models" {
   description = "Models this project can use, with its limits."
-  value       = { for n, m in local.models : n => { use_as = "${local.connection}/${n}", tokens_per_minute = m.tokens_per_minute, tokens_per_day = m.tokens_per_day } }
+  value = { for n, m in local.models : n => {
+    use_as = m.api == "score" ? "agent tool (agent.yaml tools: - model: ${n})" : "${local.connection}/${n}"
+    limits = m.api == "score" ? "${m.calls_per_minute} calls/min, ${m.calls_per_day} calls/day" : "${m.tokens_per_minute} TPM, ${m.tokens_per_day} tokens/day"
+  } }
 }
 
 output "endpoint" {
