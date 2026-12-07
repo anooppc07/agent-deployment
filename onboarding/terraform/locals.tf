@@ -108,7 +108,7 @@ locals {
       name              = name
       api               = try(local.registry[name].api, "openai") # "embeddings" for embedding models
       backend_id        = try(local.registry[name].backend_id, "")
-      deployment        = try(local.registry[name].deployment, "")
+      deployment        = try(local.registry[name].deployment, null) != null ? local.registry[name].deployment : ""
       kill_switch       = try(local.registry[name].kill_switch, "")
       model             = try(local.registry[name].model, "")
       version           = try(local.registry[name].version, "")
