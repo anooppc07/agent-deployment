@@ -102,6 +102,7 @@ locals {
   }
 
   # Everything the policy needs per allowed model; registry values only, nothing typed in the project.
+  # Limits: tokens for chat and embedding models, calls (per minute, per day) for a classic ML model (api score).
   models = {
     for name, m in local.allowed : name => {
       name              = name
@@ -112,7 +113,6 @@ locals {
       model             = try(local.registry[name].model, "")
       version           = try(local.registry[name].version, "")
       format            = try(local.registry[name].format, "OpenAI")
-      # Chat and embedding models: tokens. A classic ML model (api score): calls per minute and per day.
       tokens_per_minute = try(m.tokens_per_minute, 0)
       tokens_per_day    = try(m.tokens_per_day, 0)
       calls_per_minute  = try(m.calls_per_minute, 0)
