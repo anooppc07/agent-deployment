@@ -12,6 +12,7 @@
     <set-variable name="tool-status" value="{{${kill_switch}}}" />
     <set-variable name="tool-names" value="${tool_names}" />
     <set-variable name="tool-rate" value="@(${rate})" />
+    <set-variable name="tool-callers" value="${tool_callers}" />
     <include-fragment fragment-id="tool-caller" />
     <include-fragment fragment-id="tool-route" />
 %{ if backend_leaf != "mcp" ~}
