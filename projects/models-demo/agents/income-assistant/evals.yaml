@@ -5,7 +5,7 @@ judge_model: platform-models/gpt-5.1           # LLM judges, through the AI gate
 timeout_minutes: 45
 
 datasets:
-  - {name: income-assistant-golden, version: "1", path: eval/golden.jsonl}
+  - {name: income-assistant-golden, version: "2", path: eval/golden.jsonl}
 
 evaluators:
   - {name: relevance,          type: builtin, ref: builtin.relevance}
