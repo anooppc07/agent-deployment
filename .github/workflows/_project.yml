@@ -67,7 +67,7 @@ jobs:
       - name: Plan (validates against the gateway registry, free capacity and the tool registry)
         run: |
           terraform -chdir=$STACK plan -input=false -out=tfplan -no-color | tee plan.txt
-          { echo "### Onboarding ${{ inputs.project }} (${{ inputs.environment }}): plan"; echo '```'; grep -E '^(Plan:|No changes|  # )' plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Onboarding ${{ inputs.project }} (${{ inputs.environment }}): plan"; echo '```'; grep -E '^(Plan:|No changes|Changes to Outputs|  # )' plan.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Apply
         if: ${{ !inputs.plan_only }}
         run: |

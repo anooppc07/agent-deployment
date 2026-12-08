@@ -26,7 +26,8 @@
         <set-variable name="model-api" value="${m.api}" />
 %{ if m.api == "score" ~}
         <set-variable name="model-cpm" value="@(${m.calls_per_minute})" />
-        <set-variable name="model-cpd" value="@(${m.calls_per_day})" />
+        <!-- Calls per day for this model: a fixed number (quota-by-key doesn't take an expression). -->
+        <quota-by-key calls="${m.calls_per_day}" renewal-period="86400" counter-key="${project}|${m.name}" />
 %{ endif ~}
 %{ for v in m.content_safety ~}
         <set-variable name="${v.name}" value="@(${v.value})" />

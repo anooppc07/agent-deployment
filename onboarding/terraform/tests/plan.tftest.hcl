@@ -435,6 +435,10 @@ run "routes_a_classic_ml_model_as_a_tool" {
     error_message = "A score model's branch sets its calls per minute (model-cpm)."
   }
   assert {
+    condition     = strcontains(regex("(?s)&quot;income-clf-v2&quot;\\)\">.*?</when>", azurerm_api_management_api_policy.models.xml_content), "<quota-by-key calls=\"2000\" renewal-period=\"86400\" counter-key=\"score-fixture|income-clf-v2\" />")
+    error_message = "A score model's daily calls are a fixed quota-by-key in the project's policy."
+  }
+  assert {
     condition     = strcontains(regex("(?s)&quot;income-clf-v2&quot;\\)\">.*?</when>", azurerm_api_management_api_policy.models.xml_content), "<set-variable name=\"model-api\" value=\"score\" />")
     error_message = "A score model's branch sets model-api score, so the gateway routes it to /score."
   }
