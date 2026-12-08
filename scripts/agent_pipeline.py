@@ -237,6 +237,8 @@ def load_agent(folder, p=None):
         identity = {"model": a.get("model"), "instructions": a["instructions"], "description": a.get("description")}
         if a.get("tools"):   # only when set, so agents without tools keep their existing definition hash
             identity["tools"] = a["tools"]
+            if any("model" in x for x in a["tools"]):   # the generated OpenAPI tool (model_tool) is part of the agent
+                identity["model_tool_spec"] = MODEL_TOOL_SPEC
         if a["toolboxes"]:   # likewise; deploy adds the skill versions they resolve to (fixed per agent version)
             identity.update(toolboxes=a["toolboxes"], harness=a.get("harness"))
     a["definition_sha256"] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
@@ -315,6 +317,12 @@ def score_models(p):
     """Classic ML models the project may use (project.yaml models.allowed entries with calls limits: api score on the
     gateway). Agents call them as an OpenAPI tool, never as their model."""
     return {x["name"] for x in ((p.get("models") or {}).get("allowed") or []) if "calls_per_minute" in x}
+
+
+# Version of the OpenAPI tool model_tool generates for a classic ML model. Raise it with any change to that tool, so
+# agents using one get a new version (the definition hash covers agent.yaml, not the generated spec).
+#   2: operationId "score" (Foundry accepts ^[A-Za-z_-]+$ only)
+MODEL_TOOL_SPEC = 2
 
 
 def model_tool(p, a, x):
