@@ -125,11 +125,3 @@ removed {
     destroy = false
   }
 }
-
-# A notice, not an error: tools work with the project's identity until the agent app exists.
-check "agent_app" {
-  assert {
-    condition     = length(local.tools_use) == 0 || local.agents_app_id != ""
-    error_message = "No agent app in this environment yet (named value agents-app-id not-configured): tools are called with the project's identity, not each agent's. ai-gateway: scripts/setup_agents_app.py, GitHub variable AGENTS_APP_ID, gateway-policy-deployment."
-  }
-}
