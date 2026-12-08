@@ -191,27 +191,33 @@ locals {
           }
         }
       },
-      # Classic ML models (api score): one path per model, rows in the MLflow input format, probabilities back.
-      { for n in local.score_models : "/deployments/${n}/score" => {
-        post = {
-          operationId = "score-${replace(n, ".", "-")}"
-          summary     = "Score with ${n}"
-          description = "Predictions from the classic ML model `${n}` (${try(local.registry[n].summary, "")}), on its team's endpoint through the gateway. Rows in the MLflow input format; the answer is a list, one prediction per row (class probabilities for a classifier)."
-          requestBody = {
-            required = true
-            content = { "application/json" = {
-              schema = { type = "object", required = ["input_data"], properties = {
-                input_data = { type = "object", required = ["columns", "data"], properties = {
-                  columns = { type = "array", items = { type = "string" } }
-                  index   = { type = "array", items = { type = "integer" } }
-                  data    = { type = "array", items = { type = "array", items = { anyOf = [{ type = "number" }, { type = "string" }] } } }
+      # Classic ML models (api score): rows in the MLflow input format, probabilities back. The gateway reads the model
+      # from deployment-id (model-api-caller), as for chat and embeddings, so the path carries it.
+      length(local.score_models) == 0 ? {} : {
+        "/deployments/{deployment-id}/score" = {
+          post = {
+            operationId = "score"
+            summary     = "Score (classic ML)"
+            description = "Predictions from a classic ML model on its team's endpoint, through the gateway. `deployment-id` is the gateway model name: ${join(", ", [for n in local.score_models : "`${n}` (${try(local.registry[n].summary, "")})"])}. Rows in the MLflow input format; the answer is a list, one prediction per row (class probabilities for a classifier)."
+            parameters = [
+              { name = "deployment-id", in = "path", required = true, description = "Gateway model name", schema = { type = "string", enum = local.score_models } },
+            ]
+            requestBody = {
+              required = true
+              content = { "application/json" = {
+                schema = { type = "object", required = ["input_data"], properties = {
+                  input_data = { type = "object", required = ["columns", "data"], properties = {
+                    columns = { type = "array", items = { type = "string" } }
+                    index   = { type = "array", items = { type = "integer" } }
+                    data    = { type = "array", items = { type = "array", items = { anyOf = [{ type = "number" }, { type = "string" }] } } }
+                  } }
                 } }
               } }
-            } }
+            }
+            responses = local.model_responses
           }
-          responses = local.model_responses
         }
-      } },
+      },
     )
   }
 
