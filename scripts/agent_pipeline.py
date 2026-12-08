@@ -335,7 +335,7 @@ def model_tool(p, a, x):
         "info": {"title": f"{name} (classic ML model, through the AI gateway)", "version": "1.0"},
         "servers": [{"url": f"https://{env('APIM_NAME')}.azure-api.net/models/{p['folder']}"}],
         "paths": {f"/deployments/{name}/score": {"post": {
-            "operationId": re.sub(r"[^A-Za-z0-9_]", "_", f"score_{name}"),
+            "operationId": "score",   # Foundry accepts ^[A-Za-z_-]+$ only (no digits); one operation per tool
             "summary": about,
             "description": about + " Send one row per case in input_data: columns (the feature names"
                            + (f", in this order: {', '.join(columns)}" if columns else "")

@@ -460,7 +460,25 @@ def publish_custom(project, oai, a, custom, cases, version):
 
 
 # ----------------------------------------------------------------------------- one agent version
+def without_telemetry(a):
+    """Custom evaluators that read the call's telemetry (class attribute needs_telemetry) when the environment has no
+    telemetry workspace (TELEMETRY_WORKSPACE_ID unset): not measured, so not part of the gate, and the summary says
+    so. The same as before these checks existed; they count again once the workspace is configured."""
+    if os.environ.get("TELEMETRY_WORKSPACE_ID"):
+        return []
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    skipped = [e["name"] for e in a["evals"]["evaluators"]
+               if e["type"] == "custom" and getattr(custom_class(a, e["path"]), "needs_telemetry", False)]
+    if skipped:
+        a["evals"]["evaluators"] = [e for e in a["evals"]["evaluators"] if e["name"] not in skipped]
+        summary(f"- **{a['name']}**: not measured, no telemetry workspace in this environment (TELEMETRY_WORKSPACE_ID): "
+                + ", ".join(f"`{n}`" for n in skipped))
+    return skipped
+
+
 def evaluate_agent(project, oai, a, version, mode):
+    without_telemetry(a)
     ev_cfg = a["evals"]
     register_evaluators(project, a)
     rows = rows_of(a)
