@@ -9,7 +9,10 @@
 #     no backreferences, no nested quantifiers such as (\d+)+, no "{{" or "}}" (APIM named-value syntax)
 #   - context: APIM can't read match positions or groups, so the whole match is replaced. Put context that must stay
 #     (such as the word "account" before a number) in a lookbehind (?<=...), not in the match
-#   - must_match / must_not_match: at least one example each; agent-ci fails if one doesn't behave as stated
+#   - must_match / must_not_match: the pattern's TESTS, at least one example each. They are NOT deployed: the gateway
+#     gets only the name and regex. agent-ci fails if an example doesn't behave as stated, and after a release the
+#     smoke test sends the first must_match example through the gateway (proof the deployed pattern works)
+#   - description: for people; not deployed
 #   - each pattern gets at most 100 ms per message at the gateway; a pattern that takes longer fails the check
 #     (the agent's on_unavailable decides)
 #

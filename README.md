@@ -414,7 +414,7 @@ pii:
     custom:                     # this agent only
       EmployeeId:
         regex: '\bEMP-?\d{6}\b'
-        must_match: ["EMP-123456"]
+        must_match: ["EMP-123456"]       # tests of the regex (ci, smoke test); not deployed
         must_not_match: ["EMP-12345"]
 ```
 
@@ -463,10 +463,41 @@ check got: `ok`, `regex-only`, `language-unavailable`, `too-large`, `not-checked
 
 ### Regex patterns, release and smoke test
 
-**Regex patterns** run in APIM (.NET) and are checked in `ci` with Python's `regex` package: they must compile, be at
-most 300 characters, have no backreferences, nested quantifiers or `{{`/`}}`, and behave as their `must_match` /
-`must_not_match` examples say. APIM can't read match positions or groups, so the whole match is replaced: keep
-context (such as the word "account" before a number) in a lookbehind `(?<=...)`, as `THBankAccountKeyword` does.
+A regex pattern (shared in `templates/pii-patterns.yaml`, or an agent's `custom` one) has these fields. **Only the
+name and `regex` reach the gateway**; the examples are the pattern's tests and stay in the repository:
+
+| Field | Used by | When | Deployed to APIM |
+|---|---|---|---|
+| name (`EmployeeId`) | fragment `agent-pii` | every call: the tag `[EmployeeId]` and the entry in `x-pii-detected` | yes |
+| `regex` | fragment `agent-pii` | every call: what is detected and replaced | yes |
+| `must_match` | the pipeline | `ci` (`validate`): each example must match. After release: the first one is the smoke-test message | no |
+| `must_not_match` | the pipeline | `ci` (`validate`): each example must not match | no |
+| `description` (shared patterns) | people | review | no |
+
+`register` puts only `{"name", "regex"}` per pattern into the agent's operation policy (variable `pii-patterns`).
+
+**Why the examples are required** (at least one of each): a wrong pattern fails silently at the gateway, nothing
+errors. Too narrow (`EMP\d{6}`, the dash forgotten) lets `EMP-123456` through unredacted; too broad (`\d{6}`)
+turns every 6-digit amount or claim number into `[EmployeeId]`, or with `block` refuses ordinary messages.
+`must_match` proves the pattern catches what it is for, `must_not_match` that it leaves similar text alone. They
+catch both mistakes before deployment, stop a later change from breaking an old case, show reviewers what the pattern
+means without decoding it, and the first `must_match` proves the **deployed** pattern works in the smoke test.
+
+Example (`expense-claim-agent`):
+
+```yaml
+custom:
+  EmployeeId:
+    regex: '\bEMP-?\d{6}\b'        # deployed: word boundary, EMP, optional dash, exactly 6 digits, word boundary
+    must_match: ["claim for employee EMP-123456", "EMP123456"]   # ci: must match; smoke test sends the first
+    must_not_match: ["EMP-12345", "TEMP-1234567"]               # ci: 5 digits; EMP inside TEMP and 7 digits
+```
+
+Rules `ci` checks for every pattern, with Python's `regex` package (the same as .NET, which APIM runs, for the
+syntax allowed): it compiles, is at most 300 characters, has no backreferences, nested quantifiers or `{{`/`}}`, and
+behaves as its examples say. At the gateway each pattern gets at most 100 ms per message. APIM can't read match
+positions or groups, so the whole match is replaced: keep context (such as the word "account" before a number) in a
+lookbehind `(?<=...)`, as `THBankAccountKeyword` does.
 
 **Release:** `register` writes the settings into the agent's operation policy on every release, so a `pii` change
 takes effect on the next release without a new agent version. The smoke test then sends a probe per detector (an
