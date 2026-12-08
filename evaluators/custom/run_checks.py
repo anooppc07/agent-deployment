@@ -41,7 +41,9 @@ class LatencyBudgetMetric(_Metric):
 class GatewayPathMetric(_Metric):
     """From the call's telemetry: the agent's model calls reached the model through the AI gateway, and the gateway
     ran both Content Safety checks (Prompt Shields and text analysis) on every one of them. Needs telemetry
-    (TELEMETRY_WORKSPACE_ID)."""
+    (TELEMETRY_WORKSPACE_ID); without it the pipeline reports it as not measured (needs_telemetry)."""
+
+    needs_telemetry = True
 
     def measure(self, case, llm=None):
         spans = case["telemetry"].spans()

@@ -152,6 +152,19 @@ def smoke_access(env, project):
                 if not ok:
                     failed.append(model)
                 continue
+            if reg.get(model, {}).get("api") == "score":
+                # A classic ML model can't be an agent's model either: agents call it as an OpenAPI tool (agent.yaml
+                # tools: - model:), through the project's <connection>-score connection. Same check as embeddings:
+                # the /score route exists for this model and refuses any other identity. The first real call is an
+                # agent's tool call (agent-deploy), with the project's identity.
+                r = requests.post(f"{gateway_url}/deployments/{model}/score", headers={"Authorization": f"Bearer {token}"},
+                                  json={"input_data": {"columns": ["x"], "data": [[0]]}}, timeout=60)
+                ok = r.status_code == 401
+                rows.append(f"| Classic ML model `{model}`: route `/score` (an agent tool), another identity "
+                            f"| {'refused (401)' if ok else f'FAIL: {r.status_code}'} |")
+                if not ok:
+                    failed.append(model)
+                continue
             client.agents.create_version(agent_name=SMOKE_AGENT, definition=PromptAgentDefinition(
                 model=f"{connection}/{model}", instructions="You are a smoke test. Follow the user's instruction exactly."))
             for t in model_tests(model):
