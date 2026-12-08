@@ -322,7 +322,14 @@ def score_models(p):
 # Version of the OpenAPI tool model_tool generates for a classic ML model. Raise it with any change to that tool, so
 # agents using one get a new version (the definition hash covers agent.yaml, not the generated spec).
 #   2: operationId "score" (Foundry accepts ^[A-Za-z_-]+$ only)
-MODEL_TOOL_SPEC = 2
+#   3: tool name without digits too (Foundry checks it with the operationId): income-clf-v2 -> income_clf_vtwo
+MODEL_TOOL_SPEC = 3
+DIGITS = dict(zip("0123456789", ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")))
+
+
+def tool_name(model):
+    """A model's name as a Foundry OpenAPI tool name: letters, _ and - only (digits spelled out)."""
+    return re.sub(r"[^A-Za-z_-]", "_", "".join(DIGITS.get(c, c) for c in model.replace("-", "_").replace(".", "_")))
 
 
 def model_tool(p, a, x):
@@ -361,7 +368,7 @@ def model_tool(p, a, x):
                           "503": {"description": "The model is suspended by the platform kill switch"}}}}},
     }
     return {"type": "openapi", "openapi": {
-        "name": re.sub(r"[^A-Za-z0-9_]", "_", name), "description": about, "spec": spec,
+        "name": tool_name(name), "description": about, "spec": spec,
         "auth": {"type": "project_connection", "security_scheme": {"project_connection_id": connection_id}}}}
 
 
