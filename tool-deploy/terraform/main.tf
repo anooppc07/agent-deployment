@@ -121,6 +121,10 @@ resource "azurerm_api_management_api_policy" "tool" {
     backend_leaf     = local.backend_leaf
     backend_auth     = local.backend_auth
     backend_audience = local.audience
+    # The Foundry projects that may call (resource IDs, as in their identities' xms_mirid): tool-caller checks them
+    # only while the environment has no agent app (named value agents-app-id not-configured).
+    tool_callers = lower(join("|", [for s in concat([local.owner_foundry_project], local.shared_with) :
+    startswith(s, "/subscriptions/") ? s : "/subscriptions/${local.env.agents_foundry.subscription_id}/resourceGroups/${local.env.agents_foundry.resource_group}/providers/Microsoft.CognitiveServices/accounts/${local.env.agents_foundry.account_name}/projects/${s}"]))
   })
 
   # The policy reads the kill switch ({{...}}): APIM refuses a policy whose named value doesn't exist yet.

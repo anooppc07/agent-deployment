@@ -25,3 +25,8 @@ output "tools" {
   description = "Tools this project's agents may use (project.yaml tools.use), with their Foundry connection and gateway endpoint."
   value       = { for k, c in local.tool_connections : k => { connection = c.name, endpoint = c.url } }
 }
+
+output "tool_access" {
+  description = "How agents' tool calls are authorized in this environment."
+  value       = length(local.tools_use) == 0 ? "no tools" : local.agents_app_id != "" ? "each agent's identity, role on the gateway's agent app" : "the project's identity: no agent app in this environment yet (ai-gateway scripts/setup_agents_app.py, GitHub variable AGENTS_APP_ID, gateway-policy-deployment)"
+}

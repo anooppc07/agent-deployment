@@ -55,8 +55,8 @@ run "access_per_agent_and_shared_with" {
   command = plan
 
   assert {
-    condition     = jsondecode(azurerm_api_management_named_value.meta.value).role == "tool.kb-owner.kb-search" && !strcontains(azurerm_api_management_api_policy.tool.xml_content, "tool-callers") && strcontains(azurerm_api_management_api_policy.tool.xml_content, "<set-variable name=\"project\" value=\"kb-owner\" />") && strcontains(azurerm_api_management_api_policy.tool.xml_content, "<set-variable name=\"tool\" value=\"kb-search\" />")
-    error_message = "Calls are authorized per agent (role tool.<project>.<tool>, checked by tool-caller from the project and tool variables); the registry names the role."
+    condition     = jsondecode(azurerm_api_management_named_value.meta.value).role == "tool.kb-owner.kb-search" && strcontains(azurerm_api_management_api_policy.tool.xml_content, "<set-variable name=\"tool-callers\" value=\"/subscriptions/3471ad5a-d8a8-4a80-b30b-668798733c14/resourcegroups/az-rg-tst-model-npr-01/providers/microsoft.cognitiveservices/accounts/az-aif-tst-model-npr-01/projects/") && strcontains(azurerm_api_management_api_policy.tool.xml_content, "<set-variable name=\"project\" value=\"kb-owner\" />") && strcontains(azurerm_api_management_api_policy.tool.xml_content, "<set-variable name=\"tool\" value=\"kb-search\" />")
+    error_message = "Calls are authorized per agent (role tool.<project>.<tool>, checked by tool-caller from the project and tool variables), or by calling project (tool-callers) while no agent app exists; the registry names the role."
   }
   assert {
     condition     = jsondecode(azurerm_api_management_named_value.meta.value).foundry_projects[0] == "kb-foundry" && length(jsondecode(azurerm_api_management_named_value.meta.value).foundry_projects) == 3

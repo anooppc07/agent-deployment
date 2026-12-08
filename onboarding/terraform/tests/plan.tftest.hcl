@@ -476,3 +476,32 @@ run "rejects_a_score_model_over_capacity" {
 
   expect_failures = [terraform_data.validated]
 }
+
+run "connects_a_tool_with_the_project_identity_until_the_agent_app_exists" {
+  command = plan
+
+  variables {
+    project      = "tool-user"
+    projects_dir = "tests/fixtures/projects"
+  }
+
+  override_data {
+    target = data.azapi_resource_list.named_values
+    values = {
+      output = {
+        value = [
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "tool-meta-kb-owner-kb-search", properties = { value = "{\"project\":\"kb-owner\",\"name\":\"kb-search\",\"endpoint\":\"https://apim.azure-api.net/tools/kb-owner/kb-search/mcp\",\"foundry_projects\":[\"kb-foundry\",\"tool-user\"],\"tools\":[{\"name\":\"kb_search\",\"impact\":\"read\"}]}" } },
+          { name = "agents-app-id", properties = { value = "not-configured" } },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition     = azapi_resource.tool_connection["kb-owner/kb-search"].body.properties.authType == "ProjectManagedIdentity" && azapi_resource.tool_connection["kb-owner/kb-search"].body.properties.audience == "https://cognitiveservices.azure.com"
+    error_message = "Without an agent app (agents-app-id not-configured), a tool is connected with the project's identity, as before the agent app."
+  }
+}
