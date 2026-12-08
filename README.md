@@ -264,7 +264,7 @@ gateway repository's files, and stops with a clear message if the gateway isn't 
 |---|---|
 | `projects/<project>/project.yaml` | Foundry project, environment, gateway path and product, project limits, models and content safety |
 | `projects/<project>/project.md` | API documentation in the Developer Portal |
-| `projects/<project>/agents/<agent>/agent.yaml` | name, kind (prompt or hosted), description, owner, model (`<connection>/<model>`), agent limits; hosted: code, size, protocols, environment |
+| `projects/<project>/agents/<agent>/agent.yaml` | name, kind (prompt or hosted), description, owner, model (`<connection>/<model>`), agent limits, PII check (`pii`, optional); hosted: code, size, protocols, environment |
 | `projects/<project>/agents/<agent>/instructions.md` | the agent's instructions (prompt agents; optional for hosted agents) |
 | `projects/<project>/agents/<agent>/src/` | hosted agents: the code, its dependency files, `Dockerfile` and `.dockerignore` (`container.source_dir`) |
 | `projects/<project>/agents/<agent>/env/<environment>.env` | hosted agents: settings for one environment (environment variables, no secrets); `*.env.sample` files are ignored samples |
@@ -277,6 +277,7 @@ gateway repository's files, and stops with a clear message if the gateway isn't 
 | `projects/<project>/skills/<skill>/` | a skill: `SKILL.md`, `references/`, `scripts/`, `assets/`, and its release tests `tests.yaml`; see [Skills (PromptOps)](#skills-promptops) |
 | `projects/<project>/toolboxes/<toolbox>.yaml` | a toolbox: the project skills it serves to agents |
 | `onboarding/terraform` | use-case onboarding stack (state `ai-gateway-model-access-<project>-<env>.tfstate`) |
+| `templates/pii-patterns.yaml` | shared regex patterns for the agents' PII check (platform team), each with examples that `ci` runs; see [PII check per agent](#pii-check-per-agent) |
 | `templates/` | the agent operation and project API policies: each agent's and project's own values, plus the shared fragments by name ([APIM policies](#apim-policies-base-first)) |
 | `scripts/check_apim_policies.py` | `ci`: every APIM policy template starts each section with `<base />` |
 | `scripts/agent_pipeline.py` | `validate`, `deploy`, `evaluate`, `release-plan`, `register`, `smoke` |
@@ -387,6 +388,109 @@ category is blocked at severity >= its threshold, so the same prompt must be **b
 2) and **answered** in `models-demo` (platform default 4); either result being wrong fails the run. The step summary
 shows the expected and actual result per project.
 
+## PII check per agent
+
+Each agent chooses what the gateway does with personal data in what **callers send it** (`agent.yaml` `pii`; shared
+fragment `agent-pii`, gateway repository). Different use cases need different things, so nothing is on by default:
+an agent without `pii` isn't checked. Two detectors, either or both:
+
+- **Azure AI Language** PII detection (`language_service`), in Southeast Asia: names, emails, phone numbers, Thai
+  national IDs, card numbers and about 150 other categories. Only GA categories are accepted (`ci` rejects preview
+  ones and typos; names are case-sensitive).
+- **Regex patterns** (`regex`) for what Language doesn't detect, such as Thai bank account numbers: shared ones from
+  `templates/pii-patterns.yaml` by name, or the agent's own (`custom`). They run first, at the gateway.
+
+```yaml
+pii:
+  mode: redact                  # off | detect | redact | block
+  on_unavailable: block         # block (default) | allow: if the Language service is down
+  language_service:             # Azure AI Language; {} for the defaults
+    language: th                # default en
+    min_confidence: 0.8         # 0-1, default 0.8
+    categories: [Person, Email, PhoneNumber, Address, THPopulationIdentificationCode, CreditCardNumber]  # default: all
+    exclude: [Date]
+  regex:
+    patterns: [THBankAccount, THBankAccountKeyword, THMobile]   # templates/pii-patterns.yaml
+    custom:                     # this agent only
+      EmployeeId:
+        regex: '\bEMP-?\d{6}\b'
+        must_match: ["EMP-123456"]
+        must_not_match: ["EMP-12345"]
+```
+
+### Examples in this repository
+
+| Agent | Setting | Why |
+|---|---|---|
+| `proj-default/expense-claim-agent` | `redact`, Language (`th`: Person, Email, PhoneNumber, Thai ID, card, IBAN) + regex (`THBankAccount`, `THBankAccountKeyword`, `THMobile`, custom `EmployeeId`) | employees paste ID, phone or bank details into claims; the agent doesn't need them, so it gets tags instead and still answers |
+| `proj-default/leave-policy-agent` | `block`, Language (`en`: Email, PhoneNumber, Thai ID, card) + regex (`THMobile`) | leave questions never need these, so a message containing one is refused. Person and Address are left out on purpose: names and places are ordinary in leave questions |
+| `proj-default/expense-policy-agent` | `mode: off` | general policy answers, nothing stored: **skips the check** (shown explicitly) |
+| every `models-demo` agent | no `pii` | **skips the check** (the default) |
+
+The comments in each `agent.yaml` say the same, next to the setting.
+
+### Skip the check for an agent
+
+Either leave `pii` out of `agent.yaml` (the default), or write it explicitly so the choice is visible in review:
+
+```yaml
+pii:
+  mode: off        # no check, no Language call, no cost; `off` needs no quotes (the pipeline reads YAML's false as off)
+```
+
+Both give the same policy: the agent's operation policy still includes `agent-pii`, which returns at once for mode
+`off`; there are no `x-pii-*` headers and nothing about personal data on the agent's portal page. To turn the check
+off for an agent that had it, change `mode` to `off` (or remove `pii`) and release: no new agent version is needed.
+
+### Modes and failures
+
+| Mode | The gateway |
+|---|---|
+| `off` (or no `pii`) | does nothing; no Language call |
+| `detect` | passes the request on unchanged; the response header `x-pii-detected` lists the categories and counts found (never the values) |
+| `redact` | replaces each finding with `[Category]` (or `[PatternName]`) before the agent sees it, so Foundry never stores the values |
+| `block` | refuses the request: `400 pii_detected` with the categories; the agent never receives it |
+
+**What is checked:** the caller's own text in a Responses or Conversations request (`input` and `items`: user
+messages, string content and `input_text` parts). Not checked: the agent's instructions, tool outputs, the agent's
+answers, text that reaches the model another way (tool results, toolboxes, knowledge), and requests without a JSON
+body (a hosted agent's `invocations` payloads).
+
+**When the check can't run** (Language unavailable, a pattern takes over 100 ms, a message over about 25,000
+characters): `on_unavailable: block` (default) refuses with `503 pii_check_unavailable` or `413 pii_check_too_large`;
+`allow` passes the request on (regex findings still apply). `detect` never refuses. `x-pii-check` says how far the
+check got: `ok`, `regex-only`, `language-unavailable`, `too-large`, `not-checked`, `error`.
+
+### Regex patterns, release and smoke test
+
+**Regex patterns** run in APIM (.NET) and are checked in `ci` with Python's `regex` package: they must compile, be at
+most 300 characters, have no backreferences, nested quantifiers or `{{`/`}}`, and behave as their `must_match` /
+`must_not_match` examples say. APIM can't read match positions or groups, so the whole match is replaced: keep
+context (such as the word "account" before a number) in a lookbehind `(?<=...)`, as `THBankAccountKeyword` does.
+
+**Release:** `register` writes the settings into the agent's operation policy on every release, so a `pii` change
+takes effect on the next release without a new agent version. The smoke test then sends a probe per detector (an
+email address through Language, the first regex pattern's first `must_match` example) and checks the result for the
+mode: `400 pii_detected` (block), or `200` with the category in `x-pii-detected` (detect, redact). The Developer
+Portal page of the agent says what is checked and what happens. Evaluations that call the agent through the gateway
+see the same redaction or refusal.
+
+Needs the gateway's `agent-pii` and `agent-pii-outbound` fragments (gateway-policy-deployment); for `language_service`,
+the environment's Language account (gateway repository, `LANGUAGE_ACCOUNT`; dev: `lang-dev-3471ad`, Southeast Asia).
+
+### Choosing settings for an agent
+
+1. **Does the agent need the personal data to do its job?** No: `redact` (it still answers) or `block` (refuse
+   outright). Yes, but you want to know how often it arrives: `detect`. Neither: `mode: off`.
+2. **`block` refuses on any finding**, so list only categories that never belong in a legitimate message for this
+   agent. Broad categories (`Person`, `Address`, `Organization`, `Date`) match ordinary text: use them with `redact`
+   or `detect`, not `block`.
+3. **Language:** set `language` to what callers mostly write (`th`, `en`); one per agent.
+4. **Regex:** use the shared patterns by name; add `custom` ones only for formats specific to the use case (an
+   employee or customer ID), each with `must_match` and `must_not_match` examples. A pattern useful to other agents
+   belongs in `templates/pii-patterns.yaml` (platform team review).
+5. **Smoke tests:** with `block`, make sure no `tests.yaml` input contains what you block.
+
 ## Projects in the dev environment
 
 | Project | Foundry project | Connection | Agent API | Tokens per minute | Content safety |
@@ -397,6 +501,8 @@ shows the expected and actual result per project.
 Agents: `models-demo`: `demo-assistant` (prompt), `basic-code-agent` (hosted, code); `proj-default`:
 `expense-policy-agent`, `leave-policy-agent` (prompt), `expense-claim-agent` (hosted, skills from the toolbox
 `expense-policy`). Skills and toolboxes: `proj-default`: skill `expense-claim-check`, toolbox `expense-policy`.
+PII check: `expense-claim-agent` redact, `leave-policy-agent` block, `expense-policy-agent` off (explicit), `models-demo`
+agents off (no `pii`).
 
 ## Agent kinds
 
@@ -1086,6 +1192,8 @@ Disable the agent's identity, not the blueprint it was created from (Foundry's, 
    `projects/models-demo/agents/basic-code-agent`) to `projects/<project>/agents/<new-agent>` (lowercase, digits,
    hyphens), and set its `model` and `judge_model` to the project's `<connection>/<model>`.
 2. Edit `agent.yaml` (name must match the folder), the instructions or code, docs, evaluation dataset and smoke tests.
+   Decide the PII check (`pii`: `redact`, `block`, `detect`, or leave it out to skip; see
+   [PII check per agent](#pii-check-per-agent)).
 3. Open a pull request; `ci` and the project's plan check it. Merge to deploy (stage dev).
 
 ## Add a project (use case)

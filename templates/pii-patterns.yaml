@@ -1,0 +1,35 @@
+# Shared regex patterns for the gateway's PII check (agent.yaml pii.regex.patterns), owned by the platform team.
+# They cover what Azure AI Language doesn't detect (no GA category), and run at the gateway before the Language call
+# (fragment agent-pii, ai-gateway repository): every match becomes [<name>] in the caller's text.
+#
+# Rules (checked by agent-ci, scripts/agent_pipeline.py validate):
+#   - name: letters and digits, starting with a letter (it becomes the tag [<name>] and the header category)
+#   - regex: .NET syntax as APIM runs it, checked here with Python's `regex` package (the same for this subset):
+#     classes, groups, alternation, lookarounds (variable-length lookbehind too), inline (?i). At most 300 characters;
+#     no backreferences, no nested quantifiers such as (\d+)+, no "{{" or "}}" (APIM named-value syntax)
+#   - context: APIM can't read match positions or groups, so the whole match is replaced. Put context that must stay
+#     (such as the word "account" before a number) in a lookbehind (?<=...), not in the match
+#   - must_match / must_not_match: at least one example each; agent-ci fails if one doesn't behave as stated
+#   - each pattern gets at most 100 ms per message at the gateway; a pattern that takes longer fails the check
+#     (the agent's on_unavailable decides)
+#
+# Account formats: 10-digit accounts (most Thai commercial banks, written 123-4-56789-0) and 12-digit ones (e.g. GSB,
+# BAAC). Confirm the formats and the keywords customers use with the bank's team before relying on them.
+patterns:
+  THBankAccount:
+    description: Thai bank account number written with dashes, 123-4-56789-0
+    regex: '(?<!\d)\d{3}-\d-\d{5}-\d(?!\d)'
+    must_match: ["Please refund to 123-4-56789-0 thanks"]
+    must_not_match: ["ref 1234-56789", "call 081-234-5678"]
+
+  THBankAccountKeyword:
+    description: 10 or 12 digits without dashes, only after an account keyword (Thai or English) within 30 characters
+    regex: '(?i)(?<=(?:บัญชี|account|acct|a/c)[^\d\n]{0,30})(?<!\d)(?:\d{10}|\d{12})(?!\d)'
+    must_match: ["โอนเข้าบัญชี 1234567890 ด้วยครับ", "my account no. is 123456789012", "A/C: 9876543210"]
+    must_not_match: ["invoice total 1234567890 baht", "claim id 0812345678"]
+
+  THMobile:
+    description: Thai mobile number, 0 or +66, with or without spaces or dashes
+    regex: '(?<!\d)(?:\+66[\s-]?|0)[689]\d[\s-]?\d{3}[\s-]?\d{4}(?!\d)'
+    must_match: ["call me 081-234-5678", "call me +66 81 234 5678", "0812345678"]
+    must_not_match: ["office 02-123-4567", "021234567"]

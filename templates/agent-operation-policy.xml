@@ -1,8 +1,8 @@
 <!-- AI gateway policy for one agent's operations (GET, POST, DELETE /<agent>/*): only this agent's and its project's
      values. The logic is in shared policy fragments (ai-gateway repository, gateway/policy-fragments/, deployed once
      per APIM by gateway-policy-deployment), so changing it needs no agent redeploy. Placeholders __PROJECT__,
-     __AGENT__, __KIND__, __ACCESS__, __RATE__, __QUOTA__, __PROJECT_RATE__ and __PROJECT_QUOTA__ are filled by
-     scripts/agent_pipeline.py; {{...}} are APIM named values created by the same script.
+     __AGENT__, __KIND__, __ACCESS__, __RATE__, __QUOTA__, __PROJECT_RATE__, __PROJECT_QUOTA__ and the __PII_*__ values
+     (agent.yaml pii) are filled by scripts/agent_pipeline.py; {{...}} are APIM named values created by the same script.
      The gateway is transparent: callers send the request they would send to Foundry (agent-route has the paths).
 
      <base /> first in every section (Azure Policy "API Management policies should inherit parent scope policies using
@@ -38,6 +38,18 @@
     <quota-by-key calls="__PROJECT_QUOTA__" renewal-period="86400"
         counter-key="@(context.Variables.GetValueOrDefault&lt;string&gt;(&quot;caller-oid&quot;, context.Request.IpAddress) + &quot;|project&quot;)" />
     <include-fragment fragment-id="project-inbound" />
+    <!-- PII check of the caller's text (agent.yaml pii; mode off for an agent without it): regex patterns, then Azure
+         AI Language; detect, redact (the agent gets [Category] tags) or block (400). After the limits, so refused calls
+         cost no check; before the route, so a redacted body is what the agent gets. -->
+    <set-variable name="pii-mode" value="__PII_MODE__" />
+    <set-variable name="pii-on-unavailable" value="__PII_ON_UNAVAILABLE__" />
+    <set-variable name="pii-language-service" value="__PII_LANGUAGE_SERVICE__" />
+    <set-variable name="pii-language" value="__PII_LANGUAGE__" />
+    <set-variable name="pii-categories" value="__PII_CATEGORIES__" />
+    <set-variable name="pii-exclude" value="__PII_EXCLUDE__" />
+    <set-variable name="pii-min-confidence" value="__PII_MIN_CONFIDENCE__" />
+    <set-variable name="pii-patterns" value="__PII_PATTERNS__" />
+    <include-fragment fragment-id="agent-pii" />
     <!-- Route to the agent's Foundry endpoint at its evaluated version; caller identity for hosted agents. -->
     <include-fragment fragment-id="agent-route" />
   </inbound>
@@ -46,6 +58,8 @@
   </backend>
   <outbound>
     <base />
+    <!-- x-pii-detected / x-pii-check response headers, when the PII check ran. -->
+    <include-fragment fragment-id="agent-pii-outbound" />
   </outbound>
   <on-error>
     <base />
