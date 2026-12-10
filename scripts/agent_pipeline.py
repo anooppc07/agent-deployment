@@ -8,9 +8,18 @@ One Foundry project = one APIM API (path from project.yaml); each agent in the p
 
   agent_pipeline.py validate [project ...]   offline checks of projects/<project>/ (no Azure access)
   agent_pipeline.py deploy   <project>       create a new Foundry version for each agent whose definition changed
-  agent_pipeline.py evaluate <project>       Foundry evaluation of each new version, compared with the serving version
-  agent_pipeline.py verdict <project>        release table, issue comment; fails if an agent was kept on its version
-  agent_pipeline.py register <project>       named values (incl. pinned version), project API, policies, product, portal
+  agent_pipeline.py evaluate <project>       Foundry evaluation of each new version (agents without schema 2), compared
+                                             with the serving version; schema-2 agents: the evaluation section
+  agent_pipeline.py release-plan <project>   what register would switch, with each new version's evaluation scores
+                                             (job summary); approval=true|false for the approval step; the approval
+                                             evidence on the model-evaluation issue for agents moving onto an
+                                             evaluating model
+  agent_pipeline.py register <project>       named values (incl. pinned version, pin lock), project API, policies,
+                                             product, portal; lists the agent roles callers need
+  agent_pipeline.py verdict <project>        release table, issue comment, "make available" proposal; fails if an agent
+                                             was kept on its version
+  agent_pipeline.py roles [project ...]      create the agent roles on the gateway's agent app (run by an owner of
+                                             that app, not by the pipeline: the pipeline has no Entra rights)
   agent_pipeline.py smoke    <project>       run every agent's tests.yaml through the gateway
   agent_pipeline.py evaluate-versions <project> <agent> <version> ...   compare versions (no gateway change)
 
@@ -20,8 +29,14 @@ Hosted agents are served by their own Foundry endpoint, which takes no version i
 pinned in Foundry (the endpoint's version selector, 100% to the approved version). deploy pins it to the served
 version BEFORE uploading, because a new upload would otherwise go live at once (the default selector is @latest).
 
+Who may call an agent: callers present a Microsoft Entra token for the gateway's agent app (AGENTS_APP_ID, set up once
+per environment by the ai-gateway repository's scripts/setup_agents_app.py) holding the role agent.<project>.<agent>,
+agent.<project>.all or agents.all (fragment agent-caller). An owner of that app creates the roles (`roles`) and
+decides who holds them, outside the pipelines (README: Access to agents); the pipeline never changes Entra. No subscription key: limits count
+per caller.
+
 Environment (GitHub environment variables, see platform_env.py): AZURE_SUBSCRIPTION_ID, APIM_SUBSCRIPTION_ID,
-APIM_RESOURCE_GROUP, APIM_NAME, FOUNDRY_ACCOUNT. The Foundry project is in project.yaml (foundry.project).
+APIM_RESOURCE_GROUP, APIM_NAME, FOUNDRY_ACCOUNT, AGENTS_APP_ID. The Foundry project is in project.yaml (foundry.project).
 Azure sign-in comes from the Azure CLI (az login locally, azure/login in GitHub Actions).
 """
 import datetime
@@ -32,6 +47,7 @@ import os
 import re
 import sys
 import time
+import uuid
 
 import requests
 import yaml
@@ -43,6 +59,7 @@ STATE = os.path.join(ROOT, ".pipeline")          # versions and evaluation resul
 EVALUATORS = {"intent_resolution", "task_adherence", "relevance", "coherence", "fluency", "groundedness"}
 INSTRUCTION_EVALUATORS = {"intent_resolution", "task_adherence", "groundedness"}   # need agent.yaml instructions_file
 KINDS = {"prompt", "hosted"}
+ACCESS = ("gateway", "foundry")                  # agent.yaml access: the checks a caller must pass (fragment agent-caller)
 HOSTED_RUNTIMES = {"python_3_11", "python_3_12", "python_3_13"}
 HOSTED_SIZES = {("0.25", "0.5Gi"), ("0.5", "1Gi"), ("1", "2Gi"), ("2", "4Gi")}   # cpu, memory pairs
 HOSTED_PROTOCOLS = {"responses", "invocations"}   # what the gateway route (fragment agent-route) passes through
@@ -108,7 +125,13 @@ PLATFORM_ENV = {
     "PLATFORM_PROJECT": "the project (folder name)",
     "AI_GATEWAY_URL": "the AI gateway, https://<apim>.azure-api.net",
     "AI_GATEWAY_PROJECT_URL": "the project's agent API on the gateway, <AI_GATEWAY_URL>/<gateway.path>",
+    "AI_GATEWAY_AGENTS_SCOPE": "token scope for calling other agents through the gateway, <agent app client ID>/.default",
+    "TOOLBOX_NAMES": "the agent's toolboxes (agent.yaml toolboxes), comma-separated",
+    "TOOLBOX_NAME": "with exactly one toolbox: its name (Agent Framework FoundryToolbox reads it)",
+    "TOOLBOX_ENDPOINT": "with exactly one toolbox: its MCP endpoint, <project endpoint>/toolboxes/<t>/mcp?api-version=v1 "
+                        "(the toolbox's default version, so each skill's default version)",
 }
+HARNESS = "microsoft_copilot_preview"     # prompt agents use skills only through the Copilot harness (preview)
 RESERVED_ENV = set(PLATFORM_ENV) | {"FOUNDRY_PROJECT_ENDPOINT"}
 ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
@@ -159,7 +182,29 @@ def hosted_environment(a, p=None, environment=None):
         values["AI_GATEWAY_URL"] = f"https://{apim}.azure-api.net"
         if p:
             values["AI_GATEWAY_PROJECT_URL"] = f"https://{apim}.azure-api.net/{(p.get('gateway') or {}).get('path', '')}"
+    if os.environ.get("AGENTS_APP_ID"):   # calling other agents whose access lists gateway: token for the agent app
+        values["AI_GATEWAY_AGENTS_SCOPE"] = f"{os.environ['AGENTS_APP_ID']}/.default"
+    toolboxes = a.get("toolboxes") or []
+    if toolboxes:   # the agent's skills (and later tools) come from its toolboxes, released by skills-release
+        values["TOOLBOX_NAMES"] = ",".join(toolboxes)
+        if len(toolboxes) == 1 and p:
+            values["TOOLBOX_NAME"] = toolboxes[0]
+            values["TOOLBOX_ENDPOINT"] = toolbox_endpoint(p, toolboxes[0])
     return values
+
+
+def toolbox_endpoint(p, toolbox):
+    """A toolbox's MCP endpoint (consumer): serves the toolbox's default version, so each skill's default version."""
+    return f"{p['foundry_project_endpoint']}/toolboxes/{toolbox}/mcp?api-version=v1"
+
+
+def project_toolboxes(project):
+    """The project's toolboxes (projects/<p>/toolboxes/<t>.yaml, released by skills-release): name -> definition."""
+    out = {}
+    for f in sorted(glob.glob(os.path.join(PROJECTS, project, "toolboxes", "*.yaml"))):
+        t = yaml.safe_load(open(f, encoding="utf-8")) or {}
+        out[os.path.splitext(os.path.basename(f))[0]] = t
+    return out
 
 
 def load_agent(folder, p=None):
@@ -167,6 +212,10 @@ def load_agent(folder, p=None):
     a["folder"] = os.path.basename(folder)
     a["env_files"] = env_files(folder)
     a["kind"] = a.get("kind", "prompt")
+    a["access"] = a.get("access", ["gateway"])
+    a["toolboxes"] = a.get("toolboxes") or []
+    # One word for each combination: gateway, foundry, or gateway+foundry (either token is accepted).
+    a["access_mode"] = "+".join(x for x in ACCESS if x in (a["access"] if isinstance(a["access"], list) else []))
     a["instructions"] = read(folder, a["instructions_file"]) if a.get("instructions_file") else ""
     a["docs"] = read(folder, a["docs_file"])
     a["tests"] = yaml.safe_load(read(folder, a["tests_file"])) or []
@@ -188,6 +237,10 @@ def load_agent(folder, p=None):
         identity = {"model": a.get("model"), "instructions": a["instructions"], "description": a.get("description")}
         if a.get("tools"):   # only when set, so agents without tools keep their existing definition hash
             identity["tools"] = a["tools"]
+            if any("model" in x for x in a["tools"]):   # the generated OpenAPI tool (model_tool) is part of the agent
+                identity["model_tool_spec"] = MODEL_TOOL_SPEC
+        if a["toolboxes"]:   # likewise; deploy adds the skill versions they resolve to (fixed per agent version)
+            identity.update(toolboxes=a["toolboxes"], harness=a.get("harness"))
     a["definition_sha256"] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     return a
 
@@ -260,14 +313,76 @@ def tool_registry(key):
     return json.loads(r.json()["properties"]["value"])
 
 
+def score_models(p):
+    """Classic ML models the project may use (project.yaml models.allowed entries with calls limits: api score on the
+    gateway). Agents call them as an OpenAPI tool, never as their model."""
+    return {x["name"] for x in ((p.get("models") or {}).get("allowed") or []) if "calls_per_minute" in x}
+
+
+# Version of the OpenAPI tool model_tool generates for a classic ML model. Raise it with any change to that tool, so
+# agents using one get a new version (the definition hash covers agent.yaml, not the generated spec).
+#   2: operationId "score" (Foundry accepts ^[A-Za-z_-]+$ only)
+#   3: tool name without digits too (Foundry checks it with the operationId): income-clf-v2 -> income_clf_vtwo
+MODEL_TOOL_SPEC = 3
+DIGITS = dict(zip("0123456789", ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")))
+
+
+def tool_name(model):
+    """A model's name as a Foundry OpenAPI tool name: letters, _ and - only (digits spelled out)."""
+    return re.sub(r"[^A-Za-z_-]", "_", "".join(DIGITS.get(c, c) for c in model.replace("-", "_").replace(".", "_")))
+
+
+def model_tool(p, a, x):
+    """An agent's classic ML model (agent.yaml tools: - model: <name>) as a Foundry OpenAPI tool: the model's score
+    operation on the project's model API (models/<project>/deployments/<model>/score), through the OpenAPI connection
+    use-case onboarding creates (<connection>-score: the project's managed identity, the same identity and audience as
+    the model connection). The gateway applies the model's kill switch, the project's call limits and routes to the
+    team's endpoint with its own identity. columns (optional) describes the model's input for the agent's model."""
+    name = x["model"]
+    conn = (p.get("models") or {}).get("connection", "platform-models")
+    connection_id = (f"/subscriptions/{env('FOUNDRY_SUBSCRIPTION_ID')}/resourceGroups/{env('FOUNDRY_RESOURCE_GROUP')}"
+                     f"/providers/Microsoft.CognitiveServices/accounts/{env('FOUNDRY_ACCOUNT')}"
+                     f"/projects/{foundry_project(p)}/connections/{conn}-score")
+    columns = x.get("columns") or []
+    about = x.get("description") or f"Predictions from the classic ML model {name}."
+    spec = {
+        "openapi": "3.0.1",
+        "info": {"title": f"{name} (classic ML model, through the AI gateway)", "version": "1.0"},
+        "servers": [{"url": f"https://{env('APIM_NAME')}.azure-api.net/models/{p['folder']}"}],
+        "paths": {f"/deployments/{name}/score": {"post": {
+            "operationId": "score",   # Foundry accepts ^[A-Za-z_-]+$ only (no digits); one operation per tool
+            "summary": about,
+            "description": about + " Send one row per case in input_data: columns (the feature names"
+                           + (f", in this order: {', '.join(columns)}" if columns else "")
+                           + ") and data (one list of values per row, in the same order). The answer is a list with "
+                           "one prediction per row (for a classifier: the probability of each class).",
+            "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                "type": "object", "required": ["input_data"], "properties": {"input_data": {
+                    "type": "object", "required": ["columns", "data"], "properties": {
+                        "columns": ({"type": "array", "items": {"type": "string", "enum": columns}} if columns
+                                    else {"type": "array", "items": {"type": "string"}}),
+                        "data": {"type": "array", "items": {"type": "array", "items": {
+                            "anyOf": [{"type": "number"}, {"type": "string"}]}}}}}}}}}},
+            "responses": {"200": {"description": "One prediction per row"},
+                          "429": {"description": "The project's call limit for this model is reached"},
+                          "503": {"description": "The model is suspended by the platform kill switch"}}}}},
+    }
+    return {"type": "openapi", "openapi": {
+        "name": tool_name(name), "description": about, "spec": spec,
+        "auth": {"type": "project_connection", "security_scheme": {"project_connection_id": connection_id}}}}
+
+
 def mcp_tools(p, a, registry=None):
     """The agent's tools (agent.yaml tools:) as Foundry MCP tool definitions. Foundry calls the gateway endpoint with
-    the project's identity through the connection. Exposed tools and their impact come from the gateway registry
+    the agent's own identity through the connection (AgenticIdentityToken); the gateway checks its tool role. Exposed tools and their impact come from the gateway registry
     (registry: {key: entry}), the same for tools of this and other repositories: allowed_tools defaults to every
     exposed tool and must be among them; require_approval defaults to always when any of them is a write tool, and
     never is refused for write tools."""
     out = []
     for x in a.get("tools") or []:
+        if "model" in x:   # a classic ML model: an OpenAPI tool on the project's model API
+            out.append(model_tool(p, a, x))
+            continue
         key = tool_key(p["folder"], x["tool"])
         t = p["tools"][key]
         entry = (registry or {}).get(key) or {}
@@ -333,6 +448,15 @@ def validate_models(n, p):
     if not allowed:
         errors.append(f"{n}: models.allowed lists no models")
     for x in allowed:
+        if "calls_per_minute" in x or "calls_per_day" in x:   # a classic ML model (api score): calls, no tokens
+            cpm, cpd = x.get("calls_per_minute"), x.get("calls_per_day")
+            if not x.get("name") or not isinstance(cpm, int) or not isinstance(cpd, int) or cpm <= 0 or cpd < cpm:
+                errors.append(f"{n}: models.allowed entry {x.get('name')!r} (classic ML) needs name, calls_per_minute > 0 "
+                              "and calls_per_day >= calls_per_minute")
+            if "tokens_per_minute" in x or "tokens_per_day" in x or x.get("content_safety") is not None:
+                errors.append(f"{n}: models.allowed entry {x.get('name')!r}: a classic ML model has calls limits only "
+                              "(no tokens, no content_safety)")
+            continue
         tpm, tpd = x.get("tokens_per_minute"), x.get("tokens_per_day")
         if not x.get("name") or not isinstance(tpm, int) or not isinstance(tpd, int) or tpm <= 0 or tpd < tpm:
             errors.append(f"{n}: models.allowed entry {x.get('name')!r} needs name, tokens_per_minute > 0 and "
@@ -363,7 +487,7 @@ def validate_models(n, p):
             elif isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= CONTENT_SAFETY_DEFAULTS[k]:
                 errors.append(f"{n}: {scope}.{k} must be a whole number from 0 to {CONTENT_SAFETY_DEFAULTS[k]} "
                               "(platform default; lower blocks more, settings can only be stricter)")
-    usable = {f"{conn}/{x.get('name')}" for x in allowed}
+    usable = {f"{conn}/{x.get('name')}" for x in allowed if "calls_per_minute" not in x and "calls_per_day" not in x}
     for a in p["agents"]:
         if a.get("model") not in usable:
             errors.append(f"{n}/{a['folder']}: model {a.get('model')!r} must be one of {sorted(usable)} "
@@ -528,9 +652,19 @@ def validate_tools(n, p):
         errors.append(f"{n}: tools.use lists a tool twice")
     for a in p["agents"]:
         for x in a.get("tools") or []:
-            s = f"{n}/{a['folder']}: tools[{x.get('tool')}]"
+            s = f"{n}/{a['folder']}: tools[{x.get('tool') or x.get('model')}]"
             if a["kind"] != "prompt":
                 errors.append(f"{s}: tools: is for prompt agents; a hosted agent's code calls its tools itself")
+                continue
+            if "model" in x:   # a classic ML model the project may use (models.allowed with calls limits)
+                if "tool" in x:
+                    errors.append(f"{s}: an entry is either - tool: or - model:, not both")
+                elif x["model"] not in score_models(p):
+                    errors.append(f"{s}: add {x['model']} to project.yaml models.allowed with calls_per_minute and "
+                                  f"calls_per_day first (a classic ML model); classic ML models allowed: "
+                                  f"{sorted(score_models(p)) or 'none'}")
+                elif not isinstance(x.get("columns", []), list):
+                    errors.append(f"{s}: columns must be a list of the model's input feature names")
                 continue
             key = tool_key(n, x.get("tool"))
             if key not in p["tools"]:
@@ -547,6 +681,124 @@ def validate_tools(n, p):
                 if x.get("require_approval") == "never" and any(impact.get(k) == "write" for k in allowed):
                     errors.append(f"{s}: require_approval never is for read tools only; "
                                   f"{sorted(k for k in allowed if impact.get(k) == 'write')} change data")
+    return errors
+
+
+EVAL_TYPES = {"builtin", "prompt", "rubric", "code", "custom"}
+
+
+def validate_evals_v2(scope, folder, ev, agent_kind="prompt"):
+    """evals.yaml with schema: 2 (evaluators/README.md). Paths under evaluators/ are the shared library at the
+    repository root, others are relative to the agent's folder."""
+    errors = []
+
+    def path(rel):
+        return os.path.join(ROOT, rel) if rel.startswith("evaluators/") else os.path.join(folder, rel)
+
+    if not ev.get("judge_model"):
+        errors.append(f"{scope}: evals judge_model is required")
+    rows, ids = 0, set()
+    for ds in ev.get("datasets") or []:
+        f = path(ds.get("path") or "")
+        if not ds.get("name") or not os.path.isfile(f):
+            errors.append(f"{scope}: dataset {ds.get('name')!r}: name and an existing path are required")
+            continue
+        for i, line in enumerate(open(f, encoding="utf-8"), 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                errors.append(f"{scope}: {ds['path']}:{i}: not a JSON object")
+                continue
+            if not all(isinstance(row.get(k), str) and row[k].strip() for k in ("id", "query", "ground_truth")):
+                errors.append(f"{scope}: {ds['path']}:{i}: id, query and ground_truth are required")
+            elif row["id"] in ids:
+                errors.append(f"{scope}: {ds['path']}:{i}: id {row['id']!r} is used twice")
+            ids.add(row.get("id"))
+            exp = row.get("expected")
+            if exp is not None and not isinstance(exp, dict):
+                errors.append(f"{scope}: {ds['path']}:{i}: expected must be an object")
+            rows += 1
+    if not ev.get("datasets") or rows < 3:
+        errors.append(f"{scope}: the evaluation datasets need at least 3 rows")
+    names = set()
+    for e in ev.get("evaluators") or []:
+        name, kind = e.get("name"), e.get("type")
+        if not name or name in names:
+            errors.append(f"{scope}: every evaluator needs a unique name ({name!r})")
+        names.add(name)
+        if kind not in EVAL_TYPES:
+            errors.append(f"{scope}: evaluator {name}: type must be one of {sorted(EVAL_TYPES)}")
+            continue
+        if kind == "custom":
+            mod = (e.get("path") or "").rsplit(".", 1)[0]
+            f = os.path.join(ROOT if mod.startswith("evaluators.") else folder, *mod.split(".")) + ".py"
+            if "." not in (e.get("path") or "") or not os.path.isfile(f):
+                errors.append(f"{scope}: evaluator {name}: path must name a class in an existing module ({f})")
+            continue
+        if not e.get("ref") or (kind == "builtin") != str(e["ref"]).startswith("builtin."):
+            errors.append(f"{scope}: evaluator {name}: ref is required (builtin.<name> for builtin evaluators only)")
+        if kind != "builtin" and e.get("ref"):   # the catalog name says who owns it (evaluators/README.md, Names)
+            shared, agent = str(e.get("source") or "").startswith("evaluators/"), os.path.basename(folder)
+            if shared and not e["ref"].startswith("platform-"):
+                errors.append(f"{scope}: evaluator {name}: a shared evaluator's ref starts with platform-")
+            if not shared and not e["ref"].startswith(f"{agent}-"):
+                errors.append(f"{scope}: evaluator {name}: the agent's own evaluator's ref starts with {agent}-")
+        if kind != "builtin" and not os.path.isfile(path(e.get("source") or "")):
+            errors.append(f"{scope}: evaluator {name}: source {e.get('source')!r} not found")
+        if e.get("exclude_criteria") is not None and (kind != "rubric" or not isinstance(e["exclude_criteria"], list)):
+            errors.append(f"{scope}: evaluator {name}: exclude_criteria is a list, for rubric evaluators only")
+        if kind == "rubric" and not ev.get("rubric_generation_model"):
+            errors.append(f"{scope}: evaluator {name}: rubric_generation_model is required for rubric evaluators")
+        if kind == "prompt" and e.get("source") and os.path.isfile(path(e["source"])):
+            text = open(path(e["source"]), encoding="utf-8").read()
+            if "{{response}}" not in text or '"result"' not in text:
+                errors.append(f"{scope}: evaluator {name}: a prompt needs {{{{response}}}} and the JSON output "
+                              '{"result": ..., "reason": ...}')
+    if not names:
+        errors.append(f"{scope}: at least one evaluator is required")
+    for key, val in ((ev.get("gate") or {}).get("min_pass_rate") or {}).items():
+        if key != "default" and key not in names:
+            errors.append(f"{scope}: gate.min_pass_rate.{key}: no evaluator with that name")
+        if not isinstance(val, (int, float)) or not 0 < float(val) <= 1:
+            errors.append(f"{scope}: gate.min_pass_rate.{key} must be in (0, 1]")
+    live = ev.get("live")
+    if live is not None:   # live evaluation of production answers (eval_pipeline.py live, after register)
+        by_name = {e.get("name"): e for e in ev.get("evaluators") or []}
+        if not isinstance(live, dict):
+            return errors + [f"{scope}: live must be a mapping (prompt agents: sampling_rate, max_hourly_runs; "
+                             "hosted agents: every_hours, max_traces; and evaluators)"]
+        if agent_kind == "hosted":   # a scheduled evaluation of the agent's traces (Foundry's rules on responses are prompt-only)
+            if not isinstance(live.get("every_hours"), int) or not 1 <= live["every_hours"] <= 24:
+                errors.append(f"{scope}: live.every_hours (hosted agent) is how often the traces are scored, 1 to 24")
+            if not isinstance(live.get("max_traces"), int) or not 1 <= live["max_traces"] <= 1000:
+                errors.append(f"{scope}: live.max_traces (hosted agent) is the sample per run, 1 to 1000")
+            for k in ("sampling_rate", "max_hourly_runs"):
+                if k in live:
+                    errors.append(f"{scope}: live.{k} is for prompt agents; a hosted agent uses every_hours, max_traces")
+        else:
+            if not isinstance(live.get("sampling_rate"), int) or not 0 < live["sampling_rate"] <= 100:
+                errors.append(f"{scope}: live.sampling_rate is a whole percentage, 1 to 100")
+            if not isinstance(live.get("max_hourly_runs"), int) or live["max_hourly_runs"] < 1:
+                errors.append(f"{scope}: live.max_hourly_runs must be a positive integer")
+            for k in ("every_hours", "max_traces"):
+                if k in live:
+                    errors.append(f"{scope}: live.{k} is for hosted agents; a prompt agent uses sampling_rate, "
+                                  "max_hourly_runs")
+        if not live.get("evaluators") or not isinstance(live["evaluators"], list):
+            errors.append(f"{scope}: live.evaluators lists at least one evaluator name")
+        for n in live.get("evaluators") or []:
+            e = by_name.get(n)
+            if not e:
+                errors.append(f"{scope}: live.evaluators: no evaluator named {n!r}")
+            elif e.get("type") not in ("builtin", "prompt", "rubric"):
+                errors.append(f"{scope}: live evaluator {n}: only builtin, prompt and rubric evaluators score live "
+                              "answers (code evaluators need the golden row; custom ones run in the pipeline)")
+            elif e["type"] == "prompt" and os.path.isfile(path(e.get("source") or "")) \
+                    and "{{ground_truth}}" in open(path(e["source"]), encoding="utf-8").read():
+                errors.append(f"{scope}: live evaluator {n}: its prompt uses {{{{ground_truth}}}}, which live answers "
+                              "don't have")
     return errors
 
 
@@ -585,12 +837,17 @@ def validate(names):
             for key in ("display_name", "description", "owner", "model"):
                 if not a.get(key):
                     errors.append(f"{n}/{an}: '{key}' is required")
+            if (not isinstance(a["access"], list) or not a["access"] or len(set(a["access"])) != len(a["access"])
+                    or any(x not in ACCESS for x in a["access"])):
+                errors.append(f"{n}/{an}: access must be a list of {list(ACCESS)}, each once: [gateway] (the agent app "
+                              "role; default), [foundry] (the caller's Foundry role) or [gateway, foundry] (either)")
             if a["kind"] not in KINDS:
                 errors.append(f"{n}/{an}: kind must be one of {sorted(KINDS)}")
             elif a["kind"] == "prompt" and len(a.get("instructions", "").strip()) < 20:
                 errors.append(f"{n}/{an}: instructions are empty or too short")
             elif a["kind"] == "hosted":
                 errors += validate_hosted(f"{n}/{an}", a)
+            errors += validate_toolboxes(f"{n}/{an}", n, a)
             for e in a.get("env_files") or {}:
                 if a["kind"] != "hosted":
                     errors.append(f"{n}/{an}: env/{e}.env: environment files are for hosted agents (a prompt agent has "
@@ -604,6 +861,8 @@ def validate(names):
             ev = a.get("evals") or {}
             if not ev:
                 errors.append(f"{n}/{an}: evals_file with a Foundry evaluation is required")
+            elif ev.get("schema") == 2:   # target eval schema: the evaluation section (scripts/eval_pipeline.py)
+                errors += validate_evals_v2(f"{n}/{an}", os.path.join(PROJECTS, n, "agents", a["folder"]), ev, a["kind"])
             else:
                 if len(ev.get("dataset") or []) < 3:
                     errors.append(f"{n}/{an}: the evaluation dataset needs at least 3 queries")
@@ -633,17 +892,61 @@ def validate(names):
     print(f"OK: {len(names)} project(s)")
 
 
+def validate_toolboxes(scope, project, a):
+    """agent.yaml toolboxes: toolboxes of the agent's project (projects/<p>/toolboxes/<t>.yaml). A hosted agent reads them
+    at run time (TOOLBOX_ENDPOINT); a prompt agent uses their skills only through the Copilot harness (harness:
+    microsoft_copilot_preview, chosen when the agent is created), with the skill versions fixed per agent version."""
+    errors, boxes = [], project_toolboxes(project)
+    if not isinstance(a["toolboxes"], list) or any(not isinstance(t, str) for t in a["toolboxes"]):
+        return [f"{scope}: toolboxes must be a list of toolbox names"]
+    for t in a["toolboxes"]:
+        if t not in boxes:
+            errors.append(f"{scope}: toolbox {t} is not in projects/{project}/toolboxes/ (released by skills-release)")
+    if a.get("harness") not in (None, HARNESS):
+        errors.append(f"{scope}: harness must be {HARNESS} (or left out)")
+    if a.get("harness") and a["kind"] != "prompt":
+        errors.append(f"{scope}: harness is for prompt agents (a hosted agent runs its own code)")
+    if a["toolboxes"] and a["kind"] == "prompt" and a.get("harness") != HARNESS:
+        errors.append(f"{scope}: a prompt agent uses toolbox skills only through the Copilot harness: set harness: "
+                      f"{HARNESS} (preview; Foundry must have it enabled for the subscription, and it can be chosen "
+                      "only when the agent is created)")
+    return errors
+
+
+def prompt_skills(p, project, a):
+    """A prompt agent's skills: every skill its toolboxes list (Git), at the skill's current default version in Foundry.
+    Fixed in the agent version (Foundry stores the resolved version), so a new default reaches the agent through a new
+    agent version: evaluated, approved, then served."""
+    import requests as rq
+    boxes, out = project_toolboxes(p["folder"]), []
+    token = cred.get_token("https://ai.azure.com/.default").token
+    for t in a["toolboxes"]:
+        for s in boxes[t].get("skills") or []:
+            r = rq.get(f"{p['foundry_project_endpoint']}/skills/{s}", params={"api-version": "v1"}, timeout=60,
+                       headers={"Authorization": f"Bearer {token}", "Foundry-Features": "Skills=V1Preview"})
+            if r.status_code != 200:
+                sys.exit(f"{a['name']}: skill {s} (toolbox {t}) is not in Foundry yet: run skills-release first "
+                         f"({r.status_code})")
+            if s not in [x["name"] for x in out]:
+                out.append({"name": s, "version": str(r.json()["default_version"])})
+    return out
+
+
 # ----------------------------------------------------------------------------- Foundry
 def deploy(name):
     from azure.ai.projects import AIProjectClient
     from azure.ai.projects.models import PromptAgentDefinition
     p = load_project(name)
+    refuse_embedding_models(p)
     project = AIProjectClient(endpoint=p["foundry_project_endpoint"], credential=cred)
     # Exposed tools and their impact, from the gateway registry (any repository's tools), for the agents' tools: lists.
-    used = {tool_key(name, x["tool"]) for a in p["agents"] for x in a.get("tools") or []}
+    used = {tool_key(name, x["tool"]) for a in p["agents"] for x in a.get("tools") or [] if "tool" in x}
     registry = {k: tool_registry(k) for k in sorted(used)}
     state = {}
     for a in p["agents"]:
+        if a["kind"] == "prompt" and a["toolboxes"]:   # the skill versions are part of what is evaluated and approved
+            a["skills"] = prompt_skills(p, name, a)
+            a["definition_sha256"] = hashlib.sha256((a["definition_sha256"] + json.dumps(a["skills"])).encode()).hexdigest()
         served = served_version(a["name"])
         try:
             versions = list(project.agents.list_versions(a["name"]))
@@ -664,10 +967,47 @@ def deploy(name):
             v = project.agents.create_version(
                 agent_name=a["name"], description=a["description"],
                 definition=PromptAgentDefinition(model=a["model"], instructions=a["instructions"],
-                                                 tools=mcp_tools(p, a, registry) or None), metadata=metadata)
+                                                 tools=mcp_tools(p, a, registry) or None) if not a["toolboxes"] else
+                # toolbox skills: the Copilot harness and the resolved skill versions (raw mapping: preview fields)
+                PromptAgentDefinition({"kind": "prompt", "model": a["model"], "instructions": a["instructions"],
+                                       "tools": mcp_tools(p, a, registry) or [], "harness": {"type": a["harness"]},
+                                       "skills": a["skills"]}), metadata=metadata)
         summary(f"**{a['name']}**: deployed Foundry agent version {v.version} (not live until it passes evaluation)")
         state[a["name"]] = {"version": str(v.version), "new": True}
     save_state(name, "versions", state)
+    toolbox_access(p, project)
+
+
+FOUNDRY_USER = "53ca6127-db72-4b80-b1b0-d745d6d5456d"   # built-in role Foundry User (formerly Azure AI User)
+
+
+def toolbox_access(p, project):
+    """An agent that uses toolboxes calls the toolbox endpoint with its own Entra agent identity, which needs Foundry
+    User on the Foundry project. Role assignments are made by an owner, not the pipeline: stop here with the command."""
+    scope = (f"/subscriptions/{env('FOUNDRY_SUBSCRIPTION_ID')}/resourceGroups/{env('FOUNDRY_RESOURCE_GROUP')}/providers/"
+             f"Microsoft.CognitiveServices/accounts/{env('FOUNDRY_ACCOUNT')}/projects/{foundry_project(p)}")
+    missing = []
+    for a in [x for x in p["agents"] if x["toolboxes"]]:
+        principal = ((project.agents.get(agent_name=a["name"]).as_dict().get("instance_identity") or {})
+                     .get("principal_id"))
+        if not principal:
+            missing.append(f"# {a['name']}: no agent identity yet (Foundry creates it with the agent)")
+            continue
+        token = cred.get_token("https://management.azure.com/.default").token
+        r = requests.get(f"https://management.azure.com{scope}/providers/Microsoft.Authorization/roleAssignments",
+                         params={"api-version": "2022-04-01", "$filter": f"assignedTo('{principal}')"},
+                         headers={"Authorization": f"Bearer {token}"}, timeout=60)
+        roles = [x["properties"]["roleDefinitionId"].rsplit("/", 1)[-1] for x in r.json().get("value", [])] if r.ok else []
+        if FOUNDRY_USER in roles:
+            print(f"{a['name']}: agent identity {principal} holds Foundry User on the project (toolboxes)")
+        else:
+            missing.append(f"az role assignment create --assignee-object-id {principal} --assignee-principal-type "
+                           f"ServicePrincipal --role \"Foundry User\" --scope {scope}   # {a['name']}")
+    if missing:
+        summary("**Toolbox access missing.** These agents read their toolboxes with their own identity, which needs "
+                "Foundry User on the Foundry project. An owner runs (the pipeline makes no role assignments), then "
+                "re-runs this job:\n\n```bash\n" + "\n".join(missing) + "\n```")
+        sys.exit("Toolbox access missing for: " + ", ".join(m.rsplit("# ", 1)[-1] for m in missing))
 
 
 def foundry_request(p, method, path, body=None, content_type="application/json"):
@@ -864,6 +1204,34 @@ def model_status(project, model):
     return r.json()["value"] if r.status_code == 200 else "available"
 
 
+def model_api(model):
+    """The model's gateway API from the registry (named value model-meta-<model>, written by the model platform
+    deployment): "openai" for chat models, "embeddings" for embedding models. Unknown models: "openai" (onboarding
+    refuses models that aren't registered)."""
+    r = arm("GET", f"namedValues/model-meta-{model.replace('.', '-')}", ok=(200, 404))
+    if r.status_code != 200:
+        return "openai"
+    try:
+        return json.loads(r.json()["properties"].get("value") or "{}").get("api", "openai")
+    except ValueError:
+        return "openai"
+
+
+def refuse_embedding_models(p):
+    """An embedding model returns vectors, not answers: it can't be an agent's model or an evaluation judge. Projects
+    use embedding models from their own code (an index build, a vectorizer) on the model API's /embeddings."""
+    used = {}
+    for a in p["agents"]:
+        used.setdefault(model_of(a), []).append(f"agent {a['name']}")
+        judge = ((a.get("evals") or {}).get("judge_model") or "").split("/")[-1]
+        if judge:
+            used.setdefault(judge, []).append(f"judge of {a['name']}")
+    wrong = [f"{m} ({', '.join(who)})" for m, who in sorted(used.items()) if m and model_api(m) == "embeddings"]
+    if wrong:
+        sys.exit("Embedding models can't be an agent's model or a judge: " + "; ".join(wrong)
+                 + ". Call them from your own code on the project's model API (/embeddings).")
+
+
 def compare(ev, new, current):
     """P5: the new version must not be clearly worse than the version the gateway serves, on the same queries and judge:
     per evaluator, new pass rate >= current pass rate - margin (evals.yaml margin, default 0.10)."""
@@ -895,6 +1263,9 @@ def evaluate(name):
         v = versions[a["name"]]
         if not v["new"]:
             print(f"{a['name']}: version {v['version']} already approved, evaluation not needed")
+            continue
+        if (a["evals"] or {}).get("schema") == 2:   # the evaluation section's step (scripts/eval_pipeline.py gate)
+            print(f"{a['name']}: target eval schema, evaluated by the evaluation section")
             continue
         status = model_status(name, model_of(a))
         ok, scores, report = run_gate(oai, a, v["version"])
@@ -939,16 +1310,22 @@ def approval_evidence(name, p, results):
         c = r.get("comparison") or {}
         links = " · ".join(x for x in (f"[v{r['version']} report]({r['report']})" if r.get("report") else "",
                                        f"[v{c['serving_version']} report]({c['serving_report']})" if c.get("serving_report") else "") if x)
-        parts.append(f"**{agent}**: v{r['version']} on `{r['model']}` (evaluating) against the serving "
-                     f"v{c.get('serving_version', 'none')} · judge `{a['evals']['judge_model']}` · "
-                     f"{len(a['evals']['dataset'])} queries · margin {c.get('margin', 0):.0%} · {links}")
+        ev = a["evals"] or {}
+        data = (f"{len(ev['dataset'])} queries" if ev.get("dataset")
+                else "golden dataset " + ", ".join(f"{d['name']} v{d['version']}" for d in ev.get("datasets") or []))
+        parts.append(f"**{agent}**: v{r['version']} on `{r.get('model') or model_of(a)}` (evaluating) against the serving "
+                     f"v{c.get('serving_version', 'none')} · judge `{ev.get('judge_model')}` · "
+                     f"{data} · margin {c.get('margin', ev.get('gate', {}).get('max_regression', 0)):.0%} · {links}")
         if c.get("rows"):
             parts.append("| Evaluator | Serving | New | No regression |\n|---|---|---|---|\n" + "\n".join(c["rows"]))
         else:
-            parts.append("No serving version to compare with: first release of this agent. Scores: " +
-                         ", ".join(f"{k} {v['passed']}/{v['total']}" for k, v in r["scores"].items()))
-    parts.append("Approve in the run (Review deployments → agent-approval) to pin these versions; reject to keep the "
-                 "serving versions.")
+            # schema 2: the evaluation section compared with the previous run (max_regression); its tables are in the
+            # run summary. Scores: a pass rate per evaluator (schema 2) or passed/total (schema 1).
+            parts.append("Scores: " + ", ".join(
+                f"{k} {v:.0%}" if isinstance(v, (int, float)) else f"{k} {v['passed']}/{v['total']}"
+                for k, v in (r.get("scores") or {}).items()))
+    parts.append("Approve in the run (Review deployments → the release environment) to pin these versions; reject to "
+                 "keep the serving versions.")
     text = "\n\n".join(parts)
     summary(text)
     os.makedirs(STATE, exist_ok=True)
@@ -1026,13 +1403,25 @@ def agent_operation_doc(p, a):
         path, _, note = rest.partition(" (")
         return f"- `{method} {base}/{path}`" + (f" ({note}" if note else "")
     usage = "\n".join(line(x) for x in agent_paths(a))
-    tools = ("\n\n**Tools:** " + ", ".join(f"`{x['tool']}`" for x in a["tools"])) if a.get("tools") else ""
+    tools = ("\n\n**Tools:** " + ", ".join(f"`{x['tool']}`" if "tool" in x else f"`{x['model']}` (classic ML model)" for x in a["tools"])) if a.get("tools") else ""
+    project, app = p["folder"], env("AGENTS_APP_ID")
+    role = f"the role `agent.{project}.{a['name']}` (or `agent.{project}.all`) on the AI gateway's agent app"
+    who = {
+        "gateway": f"a Microsoft Entra token for the AI gateway's agent app (`Authorization: Bearer`; scope `{app}/.default`) "
+                f"instead of one for Foundry. Your identity needs {role}; ask the agent's owner.",
+        "foundry": "your Microsoft Entra token for Foundry (`Authorization: Bearer`; scope `https://ai.azure.com/.default`), "
+                   "as for Foundry. Foundry checks your role on the project (e.g. Foundry Agent Consumer); ask the "
+                   "agent's owner.",
+        "gateway+foundry": f"either of your Microsoft Entra tokens (`Authorization: Bearer`): one for the AI gateway's "
+                           f"agent app (scope `{app}/.default`; you need {role}), or one for Foundry (scope "
+                           f"`https://ai.azure.com/.default`; Foundry checks your role on the project, e.g. Foundry "
+                           f"Agent Consumer, and the agent runs as you).",
+    }[a["access_mode"]]
     return (a["docs"] + f"\n\n**Call it exactly as you would call Foundry**, with this base URL in place of the agent's "
-            f"Foundry address, your Microsoft Entra token for `https://ai.azure.com` (`Authorization: Bearer`) and your "
-            f"subscription key (`Ocp-Apim-Subscription-Key`):\n\n{usage}\n\nBody, query string, `traceparent` and "
-            f"session/conversation IDs pass through; responses are Foundry's. The gateway serves the evaluated version "
-            f"only. **Limits per subscription:** {g['rate_limit_per_minute']} calls a minute, {g['quota_per_day']:,} a day."
-            + tools)
+            f"Foundry address and {who} No subscription key."
+            f"\n\n{usage}\n\nBody, query string, `traceparent` and session/conversation IDs pass through; responses "
+            f"are Foundry's. The gateway serves the evaluated version only. **Limits per caller:** "
+            f"{g['rate_limit_per_minute']} calls a minute, {g['quota_per_day']:,} a day." + tools)
 
 
 def template(name, **values):
@@ -1098,6 +1487,129 @@ def publish_portal(note):
     print(f"  developer portal published (revision {rev})")
 
 
+# ----------------------------------------------------------------------------- agent roles (Entra: the gateway's agent app)
+GRAPH = "https://graph.microsoft.com/v1.0"
+
+
+def graph(method, path, body=None, ok=(200, 201, 204)):
+    token = cred.get_token("https://graph.microsoft.com/.default").token
+    r = requests.request(method, f"{GRAPH}/{path}", json=body, timeout=60,
+                         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    if r.status_code not in ok:
+        hint = (" Run this as an owner of the agent app (az login as that person)." if r.status_code in (401, 403, 404) else "")
+        sys.exit(f"Microsoft Graph {method} {path}: {r.status_code} {r.text[:400]}{hint}")
+    return r.json() if r.text else {}
+
+
+ROLE_MARKER = "[agent pipeline]"   # ends the description of every role this pipeline manages
+
+
+def repository_agent_roles():
+    """Every role this repository's projects need: agent.<project>.all, and agent.<project>.<agent> for each agent
+    whose access lists gateway (folder names); for projects that own tools, tool.<project>.all and
+    tool.<project>.<tool> (held by the agents' identities that may call the tool, and by the project's tool-smoke
+    agent)."""
+    roles = {}
+    for proj in sorted(glob.glob(os.path.join(PROJECTS, "*", "project.yaml"))):
+        project = os.path.basename(os.path.dirname(proj))
+        tools = sorted(glob.glob(os.path.join(PROJECTS, project, "tools", "*", "tool.yaml")))
+        if tools:
+            roles[f"tool.{project}.all"] = (f"Call every tool of {project}",
+                                            f"Call every tool of project {project} through the AI gateway (agent identities).")
+        for tl in tools:
+            tool = os.path.basename(os.path.dirname(tl))
+            roles[f"tool.{project}.{tool}"] = (f"Call tool {tool} ({project})"[:100],
+                                               f"Call tool {tool} of project {project} through the AI gateway (agent identities).")
+        roles[f"agent.{project}.all"] = (f"Call every agent of {project}",
+                                         f"Call every agent of project {project} through the AI gateway.")
+        for ag in sorted(glob.glob(os.path.join(PROJECTS, project, "agents", "*", "agent.yaml"))):
+            agent = os.path.basename(os.path.dirname(ag))
+            if "gateway" not in ((yaml.safe_load(open(ag)) or {}).get("access") or ["gateway"]):
+                continue   # called with the caller's Foundry role only: no app role
+            roles[f"agent.{project}.{agent}"] = (f"Call agent {agent} ({project})"[:100],
+                                                 f"Call agent {agent} of project {project} through the AI gateway.")
+    return roles
+
+
+def sync_agent_roles(projects):
+    """`roles`: create on the gateway's agent app (AGENTS_APP_ID) every role this repository's projects need (IDs
+    derived from the value), and remove the roles of the given projects' agents that no longer exist or no longer list
+    gateway (Entra removes a role only once it is disabled). Roles of other repositories' projects are never touched.
+    Run by an owner of the agent app (Azure CLI sign-in); who holds a role is not managed here."""
+    app_id = env("AGENTS_APP_ID")
+    wanted = repository_agent_roles()
+    app = graph("GET", f"applications(appId='{app_id}')?$select=id,appRoles")
+    roles = app.get("appRoles") or []
+    have = {r["value"] for r in roles}
+    add = [{"id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{app_id}/{v}")), "value": v, "isEnabled": True,
+            "allowedMemberTypes": ["User", "Application"], "displayName": dn, "description": f"{d} {ROLE_MARKER}"}
+           for v, (dn, d) in wanted.items() if v not in have]
+    stale = [r for r in roles if any(r["value"].startswith((f"agent.{n}.", f"tool.{n}.")) for n in projects) and r["value"] not in wanted
+             and (r.get("description") or "").endswith(ROLE_MARKER)]
+    if any(r["isEnabled"] for r in stale):
+        graph("PATCH", f"applications/{app['id']}", {"appRoles": [dict(r, isEnabled=False) if r in stale else r for r in roles]})
+    if add or stale:
+        graph("PATCH", f"applications/{app['id']}", {"appRoles": [r for r in roles if r not in stale] + add})
+    for r in add:
+        print(f"  role {r['value']}: created")
+    for r in stale:
+        print(f"  role {r['value']}: removed (agent or tool no longer in the project, or the agent no longer lists gateway)")
+    print(f"Agent app {app_id}: {len(wanted)} role(s) for this repository's projects, {len(add)} created, {len(stale)} removed.")
+
+
+def remind_agent_roles(name):
+    """register: the roles callers of this project's agents need. The pipeline can't read or change Entra, so it only
+    lists them; an owner of the agent app creates missing ones with `roles`."""
+    needed = sorted(v for v in repository_agent_roles() if v.startswith(f"agent.{name}."))
+    summary(f"**{name}**: callers need one of the roles {', '.join(f'`{v}`' for v in needed)} on the agent app "
+            f"(`{env('AGENTS_APP_ID')}`). New agent? An owner of the agent app creates its role: "
+            f"`python3 scripts/agent_pipeline.py roles {name}` (README: Access to agents).")
+    p = load_project(name)
+    uses = [(a["name"], "tool." + tool_key(name, x["tool"]).replace("/", ".")) for a in p["agents"] for x in a.get("tools") or [] if "tool" in x]
+    if uses:
+        summary(f"**{name}**: tool calls are authorized per agent. Each agent's own identity "
+                f"(`{env('FOUNDRY_ACCOUNT')}-{foundry_project(p)}-<agent>-AgentIdentity` in Entra) needs the tool's "
+                f"role, granted by the tool's owner (README: Tools): "
+                + ", ".join(f"{a} → `{t}`" for a, t in uses) + ".")
+
+
+def release_plan(name):
+    """Before register: per agent, the version the gateway serves now, the version register would switch it to and that
+    version's evaluation scores, in the job summary (what the approver looks at). approval=true when register would
+    switch at least one agent to a new version; otherwise nothing changes for callers and no approval is asked."""
+    p = load_project(name)
+    versions = load_state(name, "versions") or sys.exit("Run deploy first: no versions recorded for this run")
+    evals = load_state(name, "evals") or {}
+    rows, switch = [], []
+    for a in p["agents"]:
+        v, served = versions[a["name"]], served_version(a["name"])
+        if not v["new"]:
+            rows.append(f"| {a['name']} | v{served or '–'} | no change | | |")
+            continue
+        e = evals.get(a["name"]) or {}
+        scores = ", ".join(f"{k} {r:.0%}" for k, r in sorted((e.get("scores") or {}).items()))
+        report = f"[Foundry report]({e['report']})" if e.get("report") else ""
+        rows.append(f"| {a['name']} | v{served or '– (first release)'} | **v{v['version']}** | "
+                    f"{'passed' if e.get('passed') else '**not passed**'}: {scores or 'no scores'} | {report} |")
+        switch.append(f"{a['name']} v{v['version']}")
+    onto_evaluating = {}
+    for a in p["agents"]:
+        e = evals.get(a["name"]) or {}
+        if versions[a["name"]]["new"] and e.get("passed") and model_status(name, model_of(a)) == "evaluating":
+            onto_evaluating[a["name"]] = dict(e, model=e.get("model") or model_of(a), model_status="evaluating")
+    if onto_evaluating:   # LLMOps adoption: the evidence goes on the project's model-evaluation issue before the wait
+        approval_evidence(name, p, onto_evaluating)
+    summary(f"### Release on the gateway: project `{name}`\n\n"
+            + (f"Waiting for approval to switch the gateway to {', '.join(switch)}. The evaluation tables above have "
+               "the detail per evaluator and the failing rows; approve or reject on the run page (Review deployments)."
+               if switch else "No new agent version: the gateway keeps serving the same versions, no approval needed.")
+            + "\n\n| Agent | Gateway serves | Switch to | Evaluation (pass rate per evaluator) | Report |\n"
+            "|---|---|---|---|---|\n" + "\n".join(rows))
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+            fh.write(f"approval={'true' if switch else 'false'}\n")
+
+
 def register(name):
     p = load_project(name)
     g = p["gateway"]
@@ -1141,7 +1653,7 @@ def register(name):
 
     arm("PUT", f"apis/{api_id}", {"properties": {
         "displayName": f"AI project - {p['display_name']}", "description": p["docs"], "path": g["path"],
-        "protocols": ["https"], "subscriptionRequired": True, "serviceUrl": p["foundry_project_endpoint"]}})
+        "protocols": ["https"], "subscriptionRequired": False, "serviceUrl": p["foundry_project_endpoint"]}})
     wait_for(f"apis/{api_id}")
     # One operation per agent and method, on /<agent>/*: the caller's Foundry path follows (fragment agent-route).
     wanted = {f"{a['name']}-{m.lower()}": (a, m) for a in live for m in METHODS}   # agents with a version to serve
@@ -1161,14 +1673,15 @@ def register(name):
         ag = a["gateway"]
         arm("PUT", f"apis/{api_id}/operations/{op_id}/policies/policy",
             {"properties": {"format": "rawxml", "value": template(
-                "agent-operation-policy.xml", AGENT=a["name"], KIND=a["kind"], RATE=ag["rate_limit_per_minute"],
+                "agent-operation-policy.xml", PROJECT=name, AGENT=a["name"], KIND=a["kind"], ACCESS=",".join(a["access"]), RATE=ag["rate_limit_per_minute"],
                 QUOTA=ag["quota_per_day"])}})
     print("  project and agent policies applied")
 
     ensure_product(g["product"])
     arm("PUT", f"products/{g['product']}/apis/{api_id}")
-    print(f"  added to product {g['product']} (visible to the Developers group)")
+    print(f"  added to product {g['product']} (Developer Portal grouping, visible to the Developers group; no key needed)")
 
+    remind_agent_roles(name)
     publish_portal(f"{name} {os.environ.get('GITHUB_SHA', 'local')[:7]}")
     base = f"https://{env('APIM_NAME')}.azure-api.net/{g['path']}"
     summary(f"**{name}**: API `{base}/<agent>/` + the agent's Foundry path · docs "
@@ -1240,11 +1753,7 @@ def transient_error(r):
 def smoke(name):
     p = load_project(name)
     g = p["gateway"]
-    sub = "pipeline-smoke-test"
-    if arm("GET", f"subscriptions/{sub}", ok=(200, 404)).status_code == 404:
-        arm("PUT", f"subscriptions/{sub}", {"properties": {
-            "displayName": sub, "scope": f"/products/{g['product']}", "state": "active"}})
-    key = arm("POST", f"subscriptions/{sub}/listSecrets").json()["primaryKey"]
+    scope = f"{env('AGENTS_APP_ID')}/.default"   # the pipeline identity holds agents.all on the agent app
     gw = arm("POST", "namedValues/ks-gateway-all/listValue", ok=(200, 404))
     if gw.status_code == 200 and gw.json()["value"].lower() != "active":
         summary(f"**{name}**: global kill switch ks-gateway-all is '{gw.json()['value']}', smoke test skipped")
@@ -1258,18 +1767,38 @@ def smoke(name):
         if ks.lower() != "active":
             summary(f"**{a['name']}**: kill switch is '{ks}', smoke test skipped")
             continue
-        # The Foundry-identical path, the pipeline identity's own Entra token, and the gateway key (fragment agent-route).
+        # The Foundry-identical path and the pipeline identity's token for the agent app (fragments agent-caller, agent-route).
         path = ("endpoint/protocols/openai/responses?api-version=v1" if a["kind"] == "hosted"
                 else "openai/v1/responses")
         url = f"https://{env('APIM_NAME')}.azure-api.net/{g['path']}/{a['name']}/{path}"
-        for t in a["tests"]:
-            # Retried: 401/404 while a new subscription key or API reaches the gateway (up to a minute); 5xx when the
+        # The access list decides which token is accepted (fragment agent-caller). The pipeline identity holds agents.all on the
+        # agent app and Foundry User on the agent account, so it passes every mode.
+        def headers(kind):
+            if kind == "none":
+                return {}
+            scope_ = scope if kind == "gateway" else "https://ai.azure.com/.default"
+            return {"Authorization": f"Bearer {cred.get_token(scope_).token}"}
+        # The tokens the agent accepts (both kinds take turns across its tests), and one that must be refused.
+        kinds = [k for k in ACCESS if k in a["access"]]
+        wrong, label = {"gateway": ("foundry", "Foundry token refused"), "foundry": ("gateway", "agent app token refused"),
+                        "gateway+foundry": ("none", "no token refused")}[a["access_mode"]]
+        wrong = headers(wrong)
+        for attempt in range(6):
+            r = requests.post(url, json={"input": "ping"}, headers=wrong, timeout=60)
+            if r.status_code != 404:   # 404 while a new API reaches the gateway
+                break
+            time.sleep(15)
+        ran += 1
+        print(f"  {'PASS' if r.status_code == 401 else 'FAIL'}  HTTP {r.status_code}  {a['name']} ({a['access_mode']}): {label}")
+        if r.status_code != 401:
+            failures.append(f"{a['name']} ({a['access_mode']}): {label}: got HTTP {r.status_code}, expected 401")
+        for i, t in enumerate(a["tests"]):
+            kind = kinds[i % len(kinds)]
+            # Retried: 401/403/404 while a new role, policy or API reaches the gateway (up to a minute); 5xx when the
             # model service is briefly unavailable upstream. A failure that lasts is still a failure after 6 attempts.
             for attempt in range(6):
-                headers = {"Ocp-Apim-Subscription-Key": key,
-                           "Authorization": f"Bearer {cred.get_token('https://ai.azure.com/.default').token}"}
-                r = requests.post(url, headers=headers, json={"input": t["input"]}, timeout=180)
-                if r.status_code not in (401, 404, 500, 502, 503, 504) and not transient_error(r):
+                r = requests.post(url, headers=headers(kind), json={"input": t["input"]}, timeout=180)
+                if r.status_code not in (401, 403, 404, 500, 502, 503, 504) and not transient_error(r):
                     break
                 print(f"  retry {attempt + 1}/5  HTTP {r.status_code}{' (' + transient_error(r) + ')' if transient_error(r) else ''}  "
                       f"{a['name']}: {t['input'][:55]}")
@@ -1281,7 +1810,7 @@ def smoke(name):
                         text += " ".join(c.get("text", "") for c in item.get("content", []))
             ok = r.status_code == 200 and any(w.lower() in text.lower() for w in t["must_contain_any"])
             ran += 1
-            print(f"  {'PASS' if ok else 'FAIL'}  HTTP {r.status_code}  {a['name']}: {t['input'][:55]}")
+            print(f"  {'PASS' if ok else 'FAIL'}  HTTP {r.status_code}  {a['name']} ({kind} token): {t['input'][:55]}")
             if not ok:
                 failures.append(f"{a['name']}: {t['input'][:45]}: HTTP {r.status_code}, "
                                 f"answer: {text[:200] or r.text[:200]}")
@@ -1301,7 +1830,10 @@ if __name__ == "__main__":
         client = AIProjectClient(endpoint=proj["foundry_project_endpoint"], credential=cred).get_openai_client()
         for ver in args[2:]:
             run_gate(client, agent, ver)
-    elif cmd in ("deploy", "evaluate", "register", "smoke", "verdict"):
-        {"deploy": deploy, "evaluate": evaluate, "register": register, "smoke": smoke, "verdict": verdict}[cmd](args[0])
+    elif cmd == "roles":   # roles [project ...]: by an owner of the agent app
+        sync_agent_roles(args or sorted(os.path.basename(os.path.dirname(x)) for x in glob.glob(os.path.join(PROJECTS, "*", "project.yaml"))))
+    elif cmd in ("deploy", "evaluate", "release-plan", "register", "smoke", "verdict"):
+        {"deploy": deploy, "evaluate": evaluate, "release-plan": release_plan, "register": register,
+         "smoke": smoke, "verdict": verdict}[cmd](args[0])
     else:
         sys.exit(__doc__)

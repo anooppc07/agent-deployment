@@ -9,3 +9,12 @@ data "azapi_resource_list" "policy_fragments" {
   parent_id              = data.azurerm_api_management.this.id
   response_export_values = ["value"]
 }
+
+# Named values on the gateway, read only for a tool whose backend takes APIM's managed identity: its policy uses
+# apim-identity-client-id (deployed by gateway-policy-deployment), and APIM refuses a policy whose named value is missing.
+data "azapi_resource_list" "named_values" {
+  count                  = local.backend_auth == "managed_identity" ? 1 : 0
+  type                   = "Microsoft.ApiManagement/service/namedValues@2024-05-01"
+  parent_id              = data.azurerm_api_management.this.id
+  response_export_values = ["value"]
+}

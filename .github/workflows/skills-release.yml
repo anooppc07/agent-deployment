@@ -1,0 +1,128 @@
+# Skills release (PromptOps): each project's skills (projects/<p>/skills/<skill>/: SKILL.md, references/, scripts/,
+# assets/) and toolboxes (projects/<p>/toolboxes/<t>.yaml) into the project's Foundry Skills and Toolboxes. The only
+# writer of skills and toolboxes. Unit: _skills.yml (one project, one environment); scripts/skills_pipeline.py.
+#
+#   plan ─► dev ─► uat ─► prd        (one box per project in each stage)
+#
+#   pull request          validate, security scan, script tests (no Azure)
+#   merge to main         dev, for projects whose skills or toolboxes changed
+#   release tag v*        every project with skills: dev, then uat and prd
+#   manual run            release (every project with skills, dev), rollback (one skill to an earlier version), check
+#   daily                 integrity check: Foundry serves exactly what Git has (scheduled runs use main only)
+name: skills-release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["projects/*/skills/**", "projects/*/toolboxes/**", "scripts/skills_pipeline.py",
+            ".github/workflows/skills-release.yml", ".github/workflows/_skills.yml"]
+  pull_request:
+    paths: ["projects/*/skills/**", "projects/*/toolboxes/**", "scripts/skills_pipeline.py"]
+  schedule:
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "release (publish, test, approve, promote) | rollback (one skill's default to an earlier version) | check (integrity)"
+        type: choice
+        options: [release, rollback, check]
+        default: release
+      project:
+        description: "rollback only (and optionally release/check): the project"
+        default: ""
+      skill:
+        description: "rollback only: the skill"
+        default: ""
+      version:
+        description: "rollback only: the version to make the default again"
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: skills-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      dev: ${{ steps.plan.outputs.dev }}
+      uat: ${{ steps.plan.outputs.uat }}
+      prd: ${{ steps.plan.outputs.prd }}
+      action: ${{ steps.plan.outputs.action }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          ALLFLAG: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && '--all' || '' }}
+          ONLY: ${{ inputs.project }}
+          PLATFORM_ENVIRONMENTS: ${{ vars.PLATFORM_ENVIRONMENTS }}
+          ACTION: ${{ github.event_name == 'schedule' && 'check' || inputs.action || 'release' }}
+        run: |
+          python3 scripts/pipeline_plan.py skills $ALLFLAG --base "$BASE" > plan.txt
+          if [ -n "$ONLY" ]; then   # one project: keep it in each environment's list
+            python3 - "$ONLY" <<'EOF' > plan2.txt
+          import json, sys
+          for line in open("plan.txt"):
+              k, v = line.rstrip("\n").split("=", 1)
+              print(f"{k}={json.dumps([e for e in json.loads(v) if e['project'] == sys.argv[1]]) if k != 'any' else v}")
+          EOF
+            mv plan2.txt plan.txt
+          fi
+          if [ "$ACTION" != "release" ]; then   # rollback and check: dev only (uat and prd: run in that stage's pipeline later)
+            sed -i -E 's/^(uat|prd)=.*/\1=[]/' plan.txt
+          fi
+          cat plan.txt | tee -a "$GITHUB_OUTPUT"
+          echo "action=$ACTION" | tee -a "$GITHUB_OUTPUT"
+
+  dev:
+    needs: plan
+    if: ${{ needs.plan.outputs.dev != '[]' }}
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.dev) }}
+    uses: ./.github/workflows/_skills.yml
+    with:
+      project: ${{ matrix.project }}
+      environment: dev
+      action: ${{ needs.plan.outputs.action }}
+      plan_only: ${{ github.event_name == 'pull_request' }}
+      skill: ${{ inputs.skill }}
+      version: ${{ inputs.version }}
+
+  uat:
+    needs: [plan, dev]
+    if: ${{ !cancelled() && needs.plan.outputs.uat != '[]' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && needs.dev.result != 'failure' && needs.dev.result != 'cancelled' }}
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.uat) }}
+    uses: ./.github/workflows/_skills.yml
+    with:
+      project: ${{ matrix.project }}
+      environment: uat
+      action: release
+
+  prd:
+    needs: [plan, uat]
+    if: ${{ !cancelled() && needs.plan.outputs.prd != '[]' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && needs.uat.result != 'failure' && needs.uat.result != 'cancelled' }}
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.prd) }}
+    uses: ./.github/workflows/_skills.yml
+    with:
+      project: ${{ matrix.project }}
+      environment: prd
+      action: release

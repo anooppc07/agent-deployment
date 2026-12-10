@@ -25,7 +25,8 @@ mock_provider "azurerm" {
 
 mock_provider "azapi" {
   mock_data "azapi_resource_list" {
-    defaults = { output = { value = [{ name = "tool-caller" }, { name = "tool-route" }] } }
+    # Fragments and named values on the gateway (one list serves both lists in these tests).
+    defaults = { output = { value = [{ name = "tool-caller" }, { name = "tool-route" }, { name = "apim-identity-client-id" }] } }
   }
 }
 
@@ -50,16 +51,12 @@ run "publishes_the_tool_on_the_gateway" {
   }
 }
 
-run "auth_guard_from_shared_with" {
+run "access_per_agent_and_shared_with" {
   command = plan
 
   assert {
-    condition = strcontains(azurerm_api_management_api_policy.tool.xml_content, join("|", [
-      "/subscriptions/3471ad5a-d8a8-4a80-b30b-668798733c14/resourcegroups/az-rg-tst-model-npr-01/providers/microsoft.cognitiveservices/accounts/az-aif-tst-model-npr-01/projects/kb-foundry",
-      "/subscriptions/3471ad5a-d8a8-4a80-b30b-668798733c14/resourcegroups/az-rg-tst-model-npr-01/providers/microsoft.cognitiveservices/accounts/az-aif-tst-model-npr-01/projects/hr-assistant",
-      "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg-other/providers/microsoft.cognitiveservices/accounts/aif-other/projects/other-team",
-    ]))
-    error_message = "The guard accepts the owner's Foundry project, shared_with names in the environment's agent account, and full resource IDs."
+    condition     = jsondecode(azurerm_api_management_named_value.meta.value).role == "tool.kb-owner.kb-search" && strcontains(azurerm_api_management_api_policy.tool.xml_content, "<set-variable name=\"tool-callers\" value=\"/subscriptions/3471ad5a-d8a8-4a80-b30b-668798733c14/resourcegroups/az-rg-tst-model-npr-01/providers/microsoft.cognitiveservices/accounts/az-aif-tst-model-npr-01/projects/") && strcontains(azurerm_api_management_api_policy.tool.xml_content, "<set-variable name=\"project\" value=\"kb-owner\" />") && strcontains(azurerm_api_management_api_policy.tool.xml_content, "<set-variable name=\"tool\" value=\"kb-search\" />")
+    error_message = "Calls are authorized per agent (role tool.<project>.<tool>, checked by tool-caller from the project and tool variables), or by calling project (tool-callers) while no agent app exists; the registry names the role."
   }
   assert {
     condition     = jsondecode(azurerm_api_management_named_value.meta.value).foundry_projects[0] == "kb-foundry" && length(jsondecode(azurerm_api_management_named_value.meta.value).foundry_projects) == 3
@@ -77,11 +74,11 @@ run "backend_identity_and_path" {
   assert {
     condition = alltrue([for s in [
       "<rewrite-uri template=\"/stream\" copy-unmatched-params=\"true\" />",
-      "<authentication-managed-identity resource=\"api://kb-fixture\" />",
+      "<authentication-managed-identity resource=\"api://kb-fixture\" client-id=\"{{apim-identity-client-id}}\" />",
       "{{ks-tool-kb-owner-kb-search}}", "value=\"kb_search|kb_update\"", "@(30)",
       "fragment-id=\"tool-caller\"", "fragment-id=\"tool-route\"", "<forward-request buffer-response=\"false\" />",
     ] : strcontains(azurerm_api_management_api_policy.tool.xml_content, s)])
-    error_message = "The policy: kill switch, exposed tools, rate, backend path and identity, streaming."
+    error_message = "The policy: kill switch, exposed tools, rate, backend path and identity (system- or user-assigned), streaming."
   }
 }
 
@@ -101,6 +98,18 @@ run "rejects_missing_fragments" {
   override_data {
     target = data.azapi_resource_list.policy_fragments
     values = { output = { value = [{ name = "tool-caller" }] } }
+  }
+
+  expect_failures = [terraform_data.validated]
+}
+
+run "requires_the_apim_identity_named_value" {
+  command = plan
+
+  # A tool whose backend takes APIM's identity needs the named value apim-identity-client-id on the gateway.
+  override_data {
+    target = data.azapi_resource_list.named_values[0]
+    values = { output = { value = [{ name = "ks-gateway-all" }] } }
   }
 
   expect_failures = [terraform_data.validated]

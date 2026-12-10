@@ -1,0 +1,2 @@
+- input: "Estimate the income for a 52-year-old married man, Masters degree, executive manager in the private sector, working 60 hours a week in the United States, white, capital gains of 15000."
+  must_contain_any: ["%"]

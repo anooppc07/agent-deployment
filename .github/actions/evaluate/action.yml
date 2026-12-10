@@ -1,0 +1,45 @@
+name: evaluate
+description: >-
+  Evaluation section (target eval schema): for one project's agents whose evals.yaml has schema 2, one Foundry run per
+  agent version (builtin, prompt, rubric and code evaluators), the custom evaluators in the pipeline on the same answers,
+  and one gate. gate mode evaluates the versions deploy just created (register then switches only those that passed);
+  report mode evaluates the versions the gateway serves and switches nothing. live mode sets each agent's live
+  evaluation rule from evals.yaml `live` (sampled scoring of production answers). Needs the job's Azure sign-in and the
+  environment variables of _agents.yml (FOUNDRY_ACCOUNT, APIM_*). Does nothing for projects without schema-2 agents.
+inputs:
+  mode:
+    description: gate | report | live
+    required: true
+  project:
+    required: true
+  agent:
+    description: report mode only; empty = every schema-2 agent of the project
+    default: ""
+  environment:
+    description: used in the results artifact's name
+    default: dev
+runs:
+  using: composite
+  steps:
+    - id: any
+      shell: bash
+      run: |
+        if grep -qs '^schema: 2' projects/${{ inputs.project }}/agents/*/evals.yaml; then echo "any=true" >> "$GITHUB_OUTPUT"
+        else echo "${{ inputs.project }}: no agent uses the target eval schema"; fi
+    # Its own environment: newer azure-ai-projects (evaluator catalog, generation jobs) than scripts/requirements.txt.
+    - if: steps.any.outputs.any == 'true'
+      shell: bash
+      run: |   # once per job (gate and live share it)
+        if [ ! -x .venv-eval/bin/python ]; then
+          python -m venv .venv-eval
+          .venv-eval/bin/pip install -q -r scripts/requirements-eval.txt
+        fi
+    - if: steps.any.outputs.any == 'true'
+      shell: bash
+      run: .venv-eval/bin/python scripts/eval_pipeline.py ${{ inputs.mode }} ${{ inputs.project }} ${{ inputs.agent }}
+    - if: always() && steps.any.outputs.any == 'true' && inputs.mode != 'live'
+      uses: actions/upload-artifact@v4
+      with:
+        name: eval-results-${{ inputs.project }}-${{ inputs.environment }}-${{ inputs.mode }}
+        path: .pipeline/eval-results/
+        if-no-files-found: ignore

@@ -56,10 +56,11 @@ run "creates_the_foundry_project" {
       output = {
         value = [
           { name = "tool-meta-models-demo-ms-learn", properties = { value = "{\"project\":\"models-demo\",\"name\":\"ms-learn\",\"endpoint\":\"https://apim.azure-api.net/tools/models-demo/ms-learn/mcp\",\"foundry_projects\":[\"models-demo\"],\"tools\":[{\"name\":\"microsoft_docs_search\",\"impact\":\"read\"}]}" } },
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
-          { name = "model-meta-gpt-x", properties = { value = "{\"name\":\"gpt-x\",\"backend_id\":\"bx\",\"deployment\":\"gpt-x\",\"kill_switch\":\"ksx\",\"model\":\"gpt-x\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "model-meta-gpt-x", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-x\",\"backend_id\":\"bx\",\"deployment\":\"gpt-x\",\"kill_switch\":\"ksx\",\"model\":\"gpt-x\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
         ]
       }
     }
@@ -88,9 +89,10 @@ run "builds_connection_and_policy_from_registry" {
       output = {
         value = [
           { name = "tool-meta-models-demo-ms-learn", properties = { value = "{\"project\":\"models-demo\",\"name\":\"ms-learn\",\"endpoint\":\"https://apim.azure-api.net/tools/models-demo/ms-learn/mcp\",\"foundry_projects\":[\"models-demo\"],\"tools\":[{\"name\":\"microsoft_docs_search\",\"impact\":\"read\"}]}" } },
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"model-acct-gpt-5-mini\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks-model-gpt-5-mini\",\"model\":\"gpt-5-mini\",\"version\":\"2026-03-17\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"model-acct-gpt-5-mini\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks-model-gpt-5-mini\",\"model\":\"gpt-5-mini\",\"version\":\"2026-03-17\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
           { name = "model-limit-other-gpt-5-mini", properties = { value = "{\"project\":\"other\",\"model\":\"gpt-5-mini\",\"tokens_per_minute\":100000,\"tokens_per_day\":1000000}" } },
         ]
       }
@@ -142,10 +144,11 @@ run "resolves_content_safety_per_model" {
       output = {
         value = [
           { name = "tool-meta-models-demo-ms-learn", properties = { value = "{\"project\":\"models-demo\",\"name\":\"ms-learn\",\"endpoint\":\"https://apim.azure-api.net/tools/models-demo/ms-learn/mcp\",\"foundry_projects\":[\"models-demo\"],\"tools\":[{\"name\":\"microsoft_docs_search\",\"impact\":\"read\"}]}" } },
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
-          { name = "model-meta-gpt-x", properties = { value = "{\"name\":\"gpt-x\",\"backend_id\":\"bx\",\"deployment\":\"gpt-x\",\"kill_switch\":\"ksx\",\"model\":\"gpt-x\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "model-meta-gpt-x", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-x\",\"backend_id\":\"bx\",\"deployment\":\"gpt-x\",\"kill_switch\":\"ksx\",\"model\":\"gpt-x\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
         ]
       }
     }
@@ -205,9 +208,10 @@ run "rejects_two_projects_naming_one_foundry_project" {
       output = {
         value = [
           { name = "tool-meta-models-demo-ms-learn", properties = { value = "{\"project\":\"models-demo\",\"name\":\"ms-learn\",\"endpoint\":\"https://apim.azure-api.net/tools/models-demo/ms-learn/mcp\",\"foundry_projects\":[\"models-demo\"],\"tools\":[{\"name\":\"microsoft_docs_search\",\"impact\":\"read\"}]}" } },
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
         ]
       }
     }
@@ -229,9 +233,10 @@ run "rejects_when_shared_fragments_are_missing" {
       output = {
         value = [
           { name = "tool-meta-models-demo-ms-learn", properties = { value = "{\"project\":\"models-demo\",\"name\":\"ms-learn\",\"endpoint\":\"https://apim.azure-api.net/tools/models-demo/ms-learn/mcp\",\"foundry_projects\":[\"models-demo\"],\"tools\":[{\"name\":\"microsoft_docs_search\",\"impact\":\"read\"}]}" } },
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
         ]
       }
     }
@@ -260,9 +265,10 @@ run "rejects_over_capacity" {
       output = {
         value = [
           { name = "tool-meta-models-demo-ms-learn", properties = { value = "{\"project\":\"models-demo\",\"name\":\"ms-learn\",\"endpoint\":\"https://apim.azure-api.net/tools/models-demo/ms-learn/mcp\",\"foundry_projects\":[\"models-demo\"],\"tools\":[{\"name\":\"microsoft_docs_search\",\"impact\":\"read\"}]}" } },
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
           { name = "model-limit-other-gpt-5-mini", properties = { value = "{\"project\":\"other\",\"model\":\"gpt-5-mini\",\"tokens_per_minute\":240000,\"tokens_per_day\":1000000}" } },
         ]
       }
@@ -272,6 +278,28 @@ run "rejects_over_capacity" {
   expect_failures = [terraform_data.validated]
 }
 
+
+run "rejects_a_model_still_onboarded" {
+  command = plan
+
+  # gpt-5.4-mini is onboarded (being evaluated by the platform, approval 2 still to come): it can't be adopted yet.
+  override_data {
+    target = data.azapi_resource_list.named_values
+    values = {
+      output = {
+        value = [
+          { name = "tool-meta-models-demo-ms-learn", properties = { value = "{\"project\":\"models-demo\",\"name\":\"ms-learn\",\"endpoint\":\"https://apim.azure-api.net/tools/models-demo/ms-learn/mcp\",\"foundry_projects\":[\"models-demo\"],\"tools\":[{\"name\":\"microsoft_docs_search\",\"impact\":\"read\"}]}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"onboarded\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":200000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+        ]
+      }
+    }
+  }
+
+  expect_failures = [terraform_data.validated]
+}
 
 run "connects_a_tool_from_the_registry" {
   command = plan
@@ -286,10 +314,11 @@ run "connects_a_tool_from_the_registry" {
     values = {
       output = {
         value = [
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
           { name = "tool-meta-kb-owner-kb-search", properties = { value = "{\"project\":\"kb-owner\",\"name\":\"kb-search\",\"endpoint\":\"https://apim.azure-api.net/tools/kb-owner/kb-search/mcp\",\"foundry_projects\":[\"kb-foundry\",\"tool-user\"],\"tools\":[{\"name\":\"kb_search\",\"impact\":\"read\"}]}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
         ]
       }
     }
@@ -300,8 +329,8 @@ run "connects_a_tool_from_the_registry" {
     error_message = "A tool of another project gets a connection named <project>-<owner>-<tool>, to the endpoint in the registry."
   }
   assert {
-    condition     = azapi_resource.tool_connection["kb-owner/kb-search"].body.properties.category == "RemoteTool" && azapi_resource.tool_connection["kb-owner/kb-search"].body.properties.authType == "ProjectManagedIdentity"
-    error_message = "Agents reach the tool through a RemoteTool connection with the project's identity."
+    condition     = azapi_resource.tool_connection["kb-owner/kb-search"].body.properties.category == "RemoteTool" && azapi_resource.tool_connection["kb-owner/kb-search"].body.properties.authType == "AgenticIdentityToken" && azapi_resource.tool_connection["kb-owner/kb-search"].body.properties.audience == "api://11111111-2222-3333-4444-555555555555"
+    error_message = "Agents reach the tool through a RemoteTool connection with their own agent identity, for the gateway's agent app."
   }
 }
 
@@ -318,10 +347,11 @@ run "rejects_a_tool_not_shared_with_the_project" {
     values = {
       output = {
         value = [
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
           { name = "tool-meta-kb-owner-kb-search", properties = { value = "{\"project\":\"kb-owner\",\"name\":\"kb-search\",\"endpoint\":\"https://apim.azure-api.net/tools/kb-owner/kb-search/mcp\",\"foundry_projects\":[\"kb-foundry\"],\"tools\":[{\"name\":\"kb_search\",\"impact\":\"read\"}]}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
         ]
       }
     }
@@ -343,9 +373,9 @@ run "rejects_a_tool_not_published" {
     values = {
       output = {
         value = [
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
         ]
       }
     }
@@ -363,9 +393,10 @@ run "connects_its_own_tool" {
       output = {
         value = [
           { name = "tool-meta-models-demo-ms-learn", properties = { value = "{\"project\":\"models-demo\",\"name\":\"ms-learn\",\"endpoint\":\"https://apim.azure-api.net/tools/models-demo/ms-learn/mcp\",\"foundry_projects\":[\"models-demo\"],\"tools\":[{\"name\":\"microsoft_docs_search\",\"impact\":\"read\"}]}" } },
-          { name = "model-meta-gpt-5-mini", properties = { value = "{\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
-          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
-          { name = "model-meta-gpt-5-1", properties = { value = "{\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
         ]
       }
     }
@@ -374,5 +405,107 @@ run "connects_its_own_tool" {
   assert {
     condition     = azapi_resource.tool_connection["models-demo/ms-learn"].name == "models-demo-ms-learn"
     error_message = "A project's own tool keeps the connection name <project>-<tool>."
+  }
+}
+
+run "routes_a_classic_ml_model_as_a_tool" {
+  command = plan
+
+  variables {
+    project      = "score-fixture" # tests/fixtures: gpt-5-mini (chat) and income-clf-v2 (api score, calls)
+    projects_dir = "tests/fixtures/projects"
+  }
+
+  override_data {
+    target = data.azapi_resource_list.named_values
+    values = {
+      output = {
+        value = [
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-income-clf-v2", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"income-clf-v2\",\"api\":\"score\",\"backend_id\":\"connected-income-clf-v2\",\"deployment\":null,\"kill_switch\":\"ks-model-income-clf-v2\",\"model\":\"azureml:income-classifier:2\",\"version\":\"2\",\"format\":\"MLflow\",\"capacity_tpm\":1000,\"capacity_cpm\":1000}" } },
+          { name = "model-limit-other-income-clf-v2", properties = { value = "{\"project\":\"other\",\"model\":\"income-clf-v2\",\"calls_per_minute\":900,\"calls_per_day\":1000}" } },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition     = strcontains(regex("(?s)&quot;income-clf-v2&quot;\\)\">.*?</when>", azurerm_api_management_api_policy.models.xml_content), "<set-variable name=\"model-cpm\" value=\"@(60)\" />")
+    error_message = "A score model's branch sets its calls per minute (model-cpm)."
+  }
+  assert {
+    condition     = strcontains(regex("(?s)&quot;income-clf-v2&quot;\\)\">.*?</when>", azurerm_api_management_api_policy.models.xml_content), "<quota-by-key calls=\"2000\" renewal-period=\"86400\" counter-key=\"score-fixture|income-clf-v2\" />")
+    error_message = "A score model's daily calls are a fixed quota-by-key in the project's policy."
+  }
+  assert {
+    condition     = strcontains(regex("(?s)&quot;income-clf-v2&quot;\\)\">.*?</when>", azurerm_api_management_api_policy.models.xml_content), "<set-variable name=\"model-api\" value=\"score\" />")
+    error_message = "A score model's branch sets model-api score, so the gateway routes it to /score."
+  }
+  assert {
+    condition     = [for m in jsondecode(azapi_resource.connection.body.properties.metadata.models) : m.name] == ["gpt-5-mini"]
+    error_message = "A score model can't be an agent's model: the model connection lists only gpt-5-mini."
+  }
+  assert {
+    condition     = azapi_resource.score_connection["score-models-score"].body.properties.category == "OpenAPI" && azapi_resource.score_connection["score-models-score"].body.properties.authType == "ProjectManagedIdentity"
+    error_message = "Agents call a score model through an OpenAPI connection with the project's managed identity."
+  }
+  assert {
+    condition     = azapi_resource.score_connection["score-models-score"].body.properties.target == "https://apim.azure-api.net/models/score-fixture"
+    error_message = "The OpenAPI connection targets the project's model API."
+  }
+}
+
+run "rejects_a_score_model_over_capacity" {
+  command = plan
+
+  variables {
+    project      = "score-fixture"
+    projects_dir = "tests/fixtures/projects"
+  }
+
+  override_data {
+    target = data.azapi_resource_list.named_values
+    values = {
+      output = {
+        value = [
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-income-clf-v2", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"income-clf-v2\",\"api\":\"score\",\"backend_id\":\"c\",\"kill_switch\":\"ks2\",\"model\":\"azureml:income-classifier:2\",\"version\":\"2\",\"format\":\"MLflow\",\"capacity_tpm\":1000,\"capacity_cpm\":1000}" } },
+          { name = "model-limit-other-income-clf-v2", properties = { value = "{\"project\":\"other\",\"model\":\"income-clf-v2\",\"calls_per_minute\":980,\"calls_per_day\":1000}" } },
+        ]
+      }
+    }
+  }
+
+  expect_failures = [terraform_data.validated]
+}
+
+run "connects_a_tool_with_the_project_identity_until_the_agent_app_exists" {
+  command = plan
+
+  variables {
+    project      = "tool-user"
+    projects_dir = "tests/fixtures/projects"
+  }
+
+  override_data {
+    target = data.azapi_resource_list.named_values
+    values = {
+      output = {
+        value = [
+          { name = "model-meta-gpt-5-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5-mini\",\"backend_id\":\"b\",\"deployment\":\"gpt-5-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.4-mini\",\"backend_id\":\"b4\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks4\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":20000}" } },
+          { name = "model-meta-gpt-5-1", properties = { value = "{\"lifecycle\":\"validated\",\"name\":\"gpt-5.1\",\"backend_id\":\"bj\",\"deployment\":\"gpt-5.1\",\"kill_switch\":\"ksj\",\"model\":\"gpt-5.1\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":150000,\"purpose\":\"judge\"}" } },
+          { name = "tool-meta-kb-owner-kb-search", properties = { value = "{\"project\":\"kb-owner\",\"name\":\"kb-search\",\"endpoint\":\"https://apim.azure-api.net/tools/kb-owner/kb-search/mcp\",\"foundry_projects\":[\"kb-foundry\",\"tool-user\"],\"tools\":[{\"name\":\"kb_search\",\"impact\":\"read\"}]}" } },
+          { name = "agents-app-id", properties = { value = "not-configured" } },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition     = azapi_resource.tool_connection["kb-owner/kb-search"].body.properties.authType == "ProjectManagedIdentity" && azapi_resource.tool_connection["kb-owner/kb-search"].body.properties.audience == "https://cognitiveservices.azure.com"
+    error_message = "Without an agent app (agents-app-id not-configured), a tool is connected with the project's identity, as before the agent app."
   }
 }

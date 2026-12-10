@@ -27,6 +27,9 @@ models:
     - name: gpt-5.1                        # the evaluation judge (EVAL_JUDGE_MODEL); Prompt Shields off at the gateway
       tokens_per_minute: 30000
       tokens_per_day: 600000
+    - name: income-clf-v2                  # classic ML (api score), the team's Azure ML endpoint: agents call it as a
+      calls_per_minute: 60                 # tool (agent income-assistant), not as their model; limits in calls
+      calls_per_day: 2000
 
 # Tools this project's agents may use: <owner project>/<tool>, published by the owner's tool-deploy pipeline and shared
 # with this project's Foundry project. Use-case onboarding creates the connection.

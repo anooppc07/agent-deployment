@@ -1,0 +1,128 @@
+# Unit: release the skills and toolboxes of ONE project in ONE environment (called by skills-release).
+#
+#   candidate ───────────────────────────► approve ─────────────────► promote
+#   validate, security scan, script        waits for a reviewer        the candidate skill versions become the
+#   tests; publish changed skills as       (GitHub environment          defaults (every agent on the toolbox gets
+#   new versions (not the default) and     agent-<env>-release)        them on its next call); new toolbox version
+#   a candidate toolbox version pinned                                 only when the toolbox itself changed;
+#   to them; Git = served, file by file;                               integrity check
+#   behaviour tests through it; release plan
+#
+# approve runs only when something would change; plan_only (pull requests): validate, scan, script tests, no Azure.
+# action rollback: approve ─► one skill's default back to an earlier version. action check: the integrity check only.
+name: _skills
+
+on:
+  workflow_call:
+    inputs:
+      project: {type: string, required: true}
+      environment: {type: string, required: true}
+      action: {type: string, default: release}        # release | rollback | check
+      plan_only: {type: boolean, default: false}
+      skill: {type: string, default: ""}              # rollback
+      version: {type: string, default: ""}            # rollback
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  candidate:
+    name: ${{ inputs.plan_only && 'check' || inputs.action }} skills ${{ inputs.project }} (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: agent-${{ inputs.environment }}
+    concurrency:
+      group: skills-${{ inputs.project }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    outputs:
+      approval: ${{ steps.plan.outputs.approval || (inputs.action == 'rollback' && 'true') || 'false' }}
+    env:   # variables of the GitHub environment agent-<env> (only jobs running in it can read them)
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      FOUNDRY_SUBSCRIPTION_ID: ${{ vars.FOUNDRY_SUBSCRIPTION_ID }}
+      FOUNDRY_RESOURCE_GROUP: ${{ vars.FOUNDRY_RESOURCE_GROUP }}
+      FOUNDRY_ACCOUNT: ${{ vars.FOUNDRY_ACCOUNT }}
+      PLATFORM_ENVIRONMENT: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          azure-client-id: ${{ !inputs.plan_only && vars.AZURE_CLIENT_ID || '' }}
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Validate skills and toolboxes
+        run: python scripts/skills_pipeline.py validate ${{ inputs.project }}
+      - name: Security scan (secrets, personal data, instruction overrides, risky script calls)
+        if: ${{ inputs.action == 'release' }}
+        run: python scripts/skills_pipeline.py scan ${{ inputs.project }}
+      - name: Script tests (offline)
+        if: ${{ inputs.action == 'release' }}
+        run: python scripts/skills_pipeline.py test-scripts ${{ inputs.project }}
+      - name: Publish candidates, test them through a candidate toolbox, release plan
+        id: plan
+        if: ${{ !inputs.plan_only && inputs.action == 'release' }}
+        run: python scripts/skills_pipeline.py candidate ${{ inputs.project }}
+      - name: Integrity check (Foundry serves exactly what Git has)
+        if: ${{ !inputs.plan_only && inputs.action == 'check' }}
+        run: python scripts/skills_pipeline.py check ${{ inputs.project }}
+      - name: Rollback plan
+        if: ${{ !inputs.plan_only && inputs.action == 'rollback' }}
+        env: {SKILL: "${{ inputs.skill }}", VERSION: "${{ inputs.version }}", PROJECT: "${{ inputs.project }}"}
+        run: |
+          [ -n "$SKILL" ] && [ -n "$VERSION" ] || { echo "rollback needs skill and version"; exit 1; }
+          { echo "### Skills rollback requested: project \`$PROJECT\`"; echo
+            echo "Skill \`$SKILL\`: make version **$VERSION** the default again (after approval)."; } >> "$GITHUB_STEP_SUMMARY"
+      # The candidate versions this job created and tested: promote makes exactly these the defaults.
+      - if: ${{ !inputs.plan_only && inputs.action == 'release' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: skills-state-${{ inputs.project }}-${{ inputs.environment }}
+          path: .pipeline/*-skills.json
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+
+  # The approval: the GitHub environment agent-<env>-release has required reviewers (the same approvers as agent
+  # releases). No Azure sign-in; the reviewer reads the release plan in the candidate job's summary.
+  approve:
+    name: approve skills
+    needs: candidate
+    if: ${{ !inputs.plan_only && inputs.action != 'check' && needs.candidate.outputs.approval == 'true' }}
+    runs-on: ubuntu-latest
+    environment: agent-${{ inputs.environment }}-release
+    steps:
+      - run: echo "Skills ${{ inputs.action }} for ${{ inputs.project }} in ${{ inputs.environment }} approved"
+
+  promote:
+    name: ${{ inputs.action == 'rollback' && 'rollback' || 'promote' }} skills
+    needs: [candidate, approve]
+    if: ${{ !cancelled() && !inputs.plan_only && inputs.action != 'check' && needs.candidate.result == 'success' && needs.approve.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: agent-${{ inputs.environment }}
+    concurrency:
+      group: skills-promote-${{ inputs.project }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      FOUNDRY_SUBSCRIPTION_ID: ${{ vars.FOUNDRY_SUBSCRIPTION_ID }}
+      FOUNDRY_RESOURCE_GROUP: ${{ vars.FOUNDRY_RESOURCE_GROUP }}
+      FOUNDRY_ACCOUNT: ${{ vars.FOUNDRY_ACCOUNT }}
+      PLATFORM_ENVIRONMENT: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - if: ${{ inputs.action == 'release' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: skills-state-${{ inputs.project }}-${{ inputs.environment }}
+          path: .pipeline
+      - name: Make the candidates the defaults; integrity check
+        if: ${{ inputs.action == 'release' }}
+        run: python scripts/skills_pipeline.py promote ${{ inputs.project }}
+      - name: Rollback
+        if: ${{ inputs.action == 'rollback' }}
+        env: {SKILL: "${{ inputs.skill }}", VERSION: "${{ inputs.version }}"}
+        run: python scripts/skills_pipeline.py rollback ${{ inputs.project }} "$SKILL" "$VERSION"

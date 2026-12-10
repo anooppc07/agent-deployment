@@ -1,6 +1,7 @@
 # Agent deployment: for each project with agent changes (every project when templates/ changed), new Foundry versions
-# for changed agents (hosted: image built in the environment's registry), the evaluation gate, the project API on the
-# gateway pinned to the evaluated versions, the Developer Portal, the smoke tests. Unit: _agents.yml (one project,
+# for changed agents (hosted: image built in the environment's registry), the evaluation gate, approval of the new
+# versions with their scores (GitHub environment agent-<env>-release), the project API on the gateway pinned to the
+# approved versions, live evaluation rules, the Developer Portal, the smoke tests. Unit: _agents.yml (one project,
 # one environment). Runs after this commit's tool-deploy and use-case-onboarding runs, when there are any.
 #
 #   plan ─► wait ─► dev ─► uat ─► prd        (one box per project in each stage)
@@ -15,9 +16,9 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: ["projects/**", "!projects/*/tools/**", "templates/**"]
+    paths: ["projects/**", "!projects/*/tools/**", "!projects/*/skills/**", "!projects/*/toolboxes/**", "templates/**"]
   pull_request:
-    paths: ["projects/**", "!projects/*/tools/**", "templates/**"]
+    paths: ["projects/**", "!projects/*/tools/**", "!projects/*/skills/**", "!projects/*/toolboxes/**", "templates/**"]
     types: [opened, synchronize, reopened, ready_for_review]   # ready_for_review: a draft opened by a workflow (model-adoption) gets its checks when a person marks it ready
   workflow_dispatch:
 
@@ -26,7 +27,7 @@ permissions:
   contents: write        # _agents publish: the proposal branch available/<model>-<project>
   pull-requests: write   # _agents publish: its pull request
   issues: write   # _agents publish comments the release table on the project's model-evaluation issue
-  actions: read   # _agents approve checks that environment agent-approval requires a reviewer
+  actions: read   # _agents approve checks that the release environment requires a reviewer
 
 concurrency:
   group: agent-deploy-${{ github.ref }}
@@ -55,9 +56,11 @@ jobs:
           up=""
           if [ "$WAIT" = "true" ] && python3 scripts/pipeline_plan.py tools $ALLFLAG --base "$BASE" | grep -q '^any=true'; then up="$up tool-deploy.yml"; fi
           if [ "$WAIT" = "true" ] && python3 scripts/pipeline_plan.py onboarding $ALLFLAG --base "$BASE" | grep -q '^any=true'; then up="$up use-case-onboarding.yml"; fi
+          if [ "$WAIT" = "true" ] && python3 scripts/pipeline_plan.py skills --base "$BASE" | grep -q '^any=true'; then up="$up skills-release.yml"; fi
           echo "upstream=${up# }" | tee -a "$GITHUB_OUTPUT"
 
-  # Separate pipelines, one order: wait for this commit's upstream runs (only those it triggered) to succeed.
+  # Separate pipelines, one order: wait for this commit's upstream runs (only those it triggered) to succeed: tool-deploy,
+  # use-case-onboarding, and skills-release (agents read the skills it releases).
   wait:
     needs: plan
     if: needs.plan.outputs.upstream != ''
