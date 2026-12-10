@@ -99,8 +99,16 @@ def main():
         requester = api(f"repos/{REPO}/issues/{m.group(1)}")["user"]["login"]
         excluded.add(requester.lower())
     for c in api(f"repos/{REPO}/pulls/{n}/commits"):
-        if c.get("author") and c["author"].get("type") != "Bot":
-            excluded.add(c["author"]["login"].lower())
+        if not c.get("author") or c["author"].get("type") == "Bot":
+            continue
+        if len(c.get("parents") or []) > 1:
+            # A merge commit that records the merge of a pull request already merged in this repository ("Merge pull
+            # request #N", as on a promotion from an integration branch) doesn't make its author a committer: that
+            # pull request had its own separation-of-duties check, and the change in it is the approved one.
+            if any(p.get("merge_commit_sha") == c["sha"] and p.get("merged_at")
+                   for p in api(f"repos/{REPO}/commits/{c['sha']}/pulls")):
+                continue
+        excluded.add(c["author"]["login"].lower())
 
     # Latest decision of each reviewer; only an approval on the current commit counts.
     latest = {}
