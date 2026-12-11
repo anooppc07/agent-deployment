@@ -3,7 +3,7 @@ name: demo-assistant
 display_name: Demo assistant
 description: Answers short general questions, to test platform models through the gateway.
 owner: ai-platform-team
-model: platform-models/gpt-5.4-nano    # issue #21: evaluated against the live version on gpt-5.4-mini; pinned only if it passes and is approved
+model: platform-models/gpt-6-luna      # issue #48: evaluated against the live version on gpt-5.4-nano; pinned only if it passes and is approved
 instructions_file: instructions.md
 access: [foundry]                        # the caller's own Foundry role decides (their Foundry token is forwarded)
 

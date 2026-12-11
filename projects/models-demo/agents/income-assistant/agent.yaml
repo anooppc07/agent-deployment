@@ -4,7 +4,7 @@ name: income-assistant
 display_name: Income estimate assistant
 description: Estimates the chance that a person's yearly income is over 50K, with the classic ML model income-clf-v2.
 owner: ai-platform-team
-model: platform-models/gpt-5.4-nano    # the agent's own model (the "brain"); the classifier is its tool
+model: platform-models/gpt-6-luna      # issue #48: evaluated against the live version on gpt-5.4-nano; pinned only if it passes and is approved
 instructions_file: instructions.md
 access: [foundry]                        # the caller's own Foundry role decides (their Foundry token is forwarded)
 
