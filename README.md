@@ -418,7 +418,10 @@ pii:
         must_not_match: ["EMP-12345"]
 ```
 
-### Examples in this repository
+### Example settings
+
+No agent in this repository sets `pii` yet, so none is checked. The `proj-default` agents below are samples in the
+upstream repository (DeepuMM/agent-deployment), not here:
 
 | Agent | Setting | Why |
 |---|---|---|
@@ -426,8 +429,6 @@ pii:
 | `proj-default/leave-policy-agent` | `block`, Language (`en`: Email, PhoneNumber, Thai ID, card) + regex (`THMobile`) | leave questions never need these, so a message containing one is refused. Person and Address are left out on purpose: names and places are ordinary in leave questions |
 | `proj-default/expense-policy-agent` | `mode: off` | general policy answers, nothing stored: **skips the check** (shown explicitly) |
 | every `models-demo` agent | no `pii` | **skips the check** (the default) |
-
-The comments in each `agent.yaml` say the same, next to the setting.
 
 ### Skip the check for an agent
 
@@ -532,8 +533,7 @@ the environment's Language account (gateway repository, `LANGUAGE_ACCOUNT`; dev:
 Agents: `models-demo`: `demo-assistant` (prompt), `basic-code-agent` (hosted, code); `proj-default`:
 `expense-policy-agent`, `leave-policy-agent` (prompt), `expense-claim-agent` (hosted, skills from the toolbox
 `expense-policy`). Skills and toolboxes: `proj-default`: skill `expense-claim-check`, toolbox `expense-policy`.
-PII check: `expense-claim-agent` redact, `leave-policy-agent` block, `expense-policy-agent` off (explicit), `models-demo`
-agents off (no `pii`).
+PII check: no agent here sets `pii`, so none is checked.
 
 ## Agent kinds
 
