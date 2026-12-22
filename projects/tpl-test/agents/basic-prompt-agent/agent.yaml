@@ -6,7 +6,7 @@ name: basic-prompt-agent                   # EDIT: the folder name must equal th
 display_name: Basic prompt agent           # EDIT
 description: "Answers short questions from an internal FAQ. Example agent, replace with what yours does."   # EDIT
 owner: ai-platform-team
-model: tpl-test-models/gpt-5.4-nano           # EDIT: <your project's models.connection>/<a model in its models.allowed>
+model: tpl-test-models/gpt-6-luna      # issue #53: evaluated against the live version on gpt-5.4-nano; pinned only if it passes and is approved
 instructions_file: instructions.md
 access: [foundry]                          # the caller's own Foundry role decides (their Foundry token is forwarded). The sandbox has no gateway agent app (agents-app-id: not-configured), so [gateway] could not be called; the template keeps [gateway] for environments that have one
 
