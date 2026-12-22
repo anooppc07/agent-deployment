@@ -63,6 +63,52 @@ ACCESS = ("gateway", "foundry")                  # agent.yaml access: the checks
 HOSTED_RUNTIMES = {"python_3_11", "python_3_12", "python_3_13"}
 HOSTED_SIZES = {("0.25", "0.5Gi"), ("0.5", "1Gi"), ("1", "2Gi"), ("2", "4Gi")}   # cpu, memory pairs
 HOSTED_PROTOCOLS = {"responses", "invocations"}   # what the gateway route (fragment agent-route) passes through
+# PII check of what callers send an agent (agent.yaml pii; gateway fragment agent-pii, ai-gateway repository).
+PII_MODES = ("off", "detect", "redact", "block")
+PII_ON_UNAVAILABLE = ("block", "allow")
+PII_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,39}$")
+PII_LANGUAGE_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$")
+# Azure AI Language text PII categories, GA only (preview ones such as BankAccountNumber, PassportNumber,
+# DriversLicenseNumber, DateOfBirth, CVV are left out on purpose). Source: learn.microsoft.com, Language service,
+# "PII entity categories", checked 2026-12-08.
+PII_LANGUAGE_CATEGORIES = set("""
+Person Email PhoneNumber Address Age Date Organization IPAddress URL
+ABARoutingNumber CreditCardNumber InternationalBankingAccountNumber SWIFTCode
+AzureDocumentDBAuthKey AzureIAASDatabaseConnectionAndSQLString AzureIoTConnectionString AzurePublishSettingPassword
+AzureRedisCacheString AzureSAS AzureServiceBusString AzureStorageAccountGeneric AzureStorageAccountKey
+SQLServerConnectionString
+THPopulationIdentificationCode SGNationalRegistrationIdentityCardNumber MYIdentityCardNumber IDIdentityCardNumber
+PHUnifiedMultiPurposeIDNumber HKIdentityCardNumber INPermanentAccount INUniqueIdentificationNumber
+CNResidentIdentityCardNumber KRResidentRegistrationNumber TWNationalID TWPassportNumber TWResidentCertificate
+JPBankAccountNumber JPDriversLicenseNumber JPMyNumberCorporate JPMyNumberPersonal JPPassportNumber
+JPResidenceCardNumber JPResidentRegistrationNumber JPSocialInsuranceNumber
+AUBankAccountNumber AUBusinessNumber AUCompanyNumber AUDriversLicenseNumber AUMedicalAccountNumber AUPassportNumber
+AUTaxFileNumber NZBankAccountNumber NZDriversLicenseNumber NZInlandRevenueNumber NZMinistryOfHealthNumber
+NZSocialWelfareNumber
+USBankAccountNumber USDriversLicenseNumber DrugEnforcementAgencyNumber USIndividualTaxpayerIdentification
+USSocialSecurityNumber USUKPassportNumber
+UKDriversLicenseNumber UKElectoralRollNumber UKNationalHealthNumber UKNationalInsuranceNumber UKUniqueTaxpayerNumber
+CABankAccountNumber CADriversLicenseNumber CAHealthServiceNumber CAPassportNumber CAPersonalHealthIdentification
+CASocialInsuranceNumber
+EUDebitCardNumber EUDriversLicenseNumber EUGPSCoordinates EUNationalIdentificationNumber EUPassportNumber
+EUSocialSecurityNumber EUTaxIdentificationNumber
+ARNationalIdentityNumber ATIdentityCard ATTaxIdentificationNumber ATValueAddedTaxNumber BENationalNumber
+BEValueAddedTaxNumber BRCPFNumber BRLegalEntityNumber BRNationalIDRG BGUniformCivilNumber CLIdentityCardNumber
+HRIdentityCardNumber HRNationalIDNumber HRPersonalIdentificationNumber CYIdentityCard CYTaxIdentificationNumber
+CZPersonalIdentityNumber DKPersonalIdentificationNumber EEPersonalIdentificationCode FIEuropeanHealthNumber
+FINationalID FIPassportNumber FRDriversLicenseNumber FRHealthInsuranceNumber FRNationalID FRPassportNumber
+FRSocialSecurityNumber FRTaxIdentificationNumber FRValueAddedTaxNumber DEDriversLicenseNumber DEIdentityCardNumber
+DEPassportNumber DETaxIdentificationNumber DEValueAddedNumber GRNationalIDCard GRTaxIdentificationNumber
+HUPersonalIdentificationNumber HUTaxIdentificationNumber HUValueAddedNumber IEPersonalPublicServiceNumber
+ILBankAccountNumber ILNationalID ITDriversLicenseNumber ITFiscalCode ITValueAddedTaxNumber LVPersonalCode
+LTPersonalCode LUNationalIdentificationNumberNatural LUNationalIdentificationNumberNonNatural NLCitizensServiceNumber
+NLTaxIdentificationNumber NLValueAddedTaxNumber NOIdentityNumber PLIdentityCard PLNationalID PLPassportNumber
+PLREGONNumber PLTaxIdentificationNumber PTCitizenCardNumber PTTaxIdentificationNumber ROPersonalNumericalCode
+RUPassportNumberDomestic RUPassportNumberInternational SANationalID SKPersonalNumber SITaxIdentificationNumber
+SIUniqueMasterCitizenNumber ZAIdentificationNumber ESDNI ESSocialSecurityNumber ESTaxIdentificationNumber
+SENationalID SEPassportNumber SETaxIdentificationNumber CHSocialSecurityNumber TRNationalIdentificationNumber
+UAPassportNumberDomestic UAPassportNumberInternational MTIdentityCardNumber MTTaxIDNumber
+""".split())
 ZIP_EXCLUDE = re.compile(r"(^|/)(\.env|\.venv|__pycache__|\.git|\.pytest_cache|.*\.pyc)(/|$)")
 SECRET_NAME = re.compile(r"(KEY|SECRET|PASSWORD|TOKEN|CONNECTION_STRING|CONNSTR)", re.I)
 TOOL_IMPACTS = {"read", "write"}                 # tool.yaml tools[].impact; write needs approval in agents
@@ -214,6 +260,8 @@ def load_agent(folder, p=None):
     a["kind"] = a.get("kind", "prompt")
     a["access"] = a.get("access", ["gateway"])
     a["toolboxes"] = a.get("toolboxes") or []
+    if isinstance(a.get("pii"), dict) and a["pii"].get("mode") is False:
+        a["pii"]["mode"] = "off"   # YAML reads an unquoted `off` as false
     # One word for each combination: gateway, foundry, or gateway+foundry (either token is accepted).
     a["access_mode"] = "+".join(x for x in ACCESS if x in (a["access"] if isinstance(a["access"], list) else []))
     a["instructions"] = read(folder, a["instructions_file"]) if a.get("instructions_file") else ""
@@ -804,6 +852,9 @@ def validate_evals_v2(scope, folder, ev, agent_kind="prompt"):
 
 def validate(names):
     errors = []
+    library = pii_library()
+    for name, pattern in library.items():   # the shared patterns (templates/pii-patterns.yaml) behave as documented
+        errors += check_pii_pattern("templates/pii-patterns.yaml", name, pattern)
     for n in names:
         try:
             p = load_project(n)
@@ -848,6 +899,7 @@ def validate(names):
             elif a["kind"] == "hosted":
                 errors += validate_hosted(f"{n}/{an}", a)
             errors += validate_toolboxes(f"{n}/{an}", n, a)
+            errors += validate_pii(f"{n}/{an}", a, library)
             for e in a.get("env_files") or {}:
                 if a["kind"] != "hosted":
                     errors.append(f"{n}/{an}: env/{e}.env: environment files are for hosted agents (a prompt agent has "
@@ -890,6 +942,172 @@ def validate(names):
     if errors:
         sys.exit("Validation failed:\n  " + "\n  ".join(errors))
     print(f"OK: {len(names)} project(s)")
+
+
+def pii_library():
+    """The shared regex patterns agents choose from (templates/pii-patterns.yaml): name -> definition."""
+    return (yaml.safe_load(read(os.path.join(ROOT, "templates"), "pii-patterns.yaml")) or {}).get("patterns") or {}
+
+
+def check_pii_pattern(scope, name, p):
+    """One regex pattern (shared or an agent's custom one): it runs in APIM (.NET), checked here with the `regex`
+    package (variable-length lookbehind, like .NET), with its examples."""
+    import regex   # scripts/requirements.txt
+    if not PII_NAME_RE.match(str(name)):
+        return [f"{scope}: PII pattern name '{name}': letters and digits, starting with a letter (it becomes the tag [{name}])"]
+    if not isinstance(p, dict) or set(p) - {"description", "regex", "must_match", "must_not_match"}:
+        return [f"{scope}: PII pattern {name}: a mapping with regex, must_match, must_not_match (and description)"]
+    rx, errs = p.get("regex"), []
+    if not isinstance(rx, str) or not rx or len(rx) > 300:
+        return [f"{scope}: PII pattern {name}: regex is required, at most 300 characters"]
+    if "{{" in rx or "}}" in rx:
+        errs.append(f"{scope}: PII pattern {name}: no '{{{{' or '}}}}' (APIM reads them as a named value)")
+    if re.search(r"\\[1-9]|\\k<|\(\?P=", rx):
+        errs.append(f"{scope}: PII pattern {name}: no backreferences")
+    if re.search(r"\((?:[^()\\]|\\.)*[+*}]\)[+*{]", rx):
+        errs.append(f"{scope}: PII pattern {name}: no nested quantifiers such as (\\d+)+ (they can run for ever)")
+    try:
+        compiled = regex.compile(rx)
+    except regex.error as e:
+        return errs + [f"{scope}: PII pattern {name}: regex doesn't compile: {e}"]
+    for key, want in (("must_match", True), ("must_not_match", False)):
+        examples = p.get(key)
+        if not isinstance(examples, list) or not examples or not all(isinstance(x, str) for x in examples):
+            errs.append(f"{scope}: PII pattern {name}: {key} needs at least one example (a list of strings)")
+            continue
+        for x in examples:
+            if bool(compiled.search(x, timeout=1)) != want:
+                errs.append(f"{scope}: PII pattern {name}: should {'' if want else 'not '}match {x!r}")
+    return errs
+
+
+def validate_pii(scope, a, library):
+    """agent.yaml pii (optional; without it the agent isn't checked): what the gateway does with personal data in
+    what callers send the agent. mode, on_unavailable, language_service (Azure AI Language), regex (patterns)."""
+    pii = a.get("pii")
+    if pii is None:
+        return []
+    if not isinstance(pii, dict):
+        return [f"{scope}: pii must be a mapping: mode, on_unavailable, language_service, regex"]
+    errs = []
+    if set(pii) - {"mode", "on_unavailable", "language_service", "regex"}:
+        errs.append(f"{scope}: pii accepts only mode, on_unavailable, language_service, regex "
+                    f"(not {', '.join(sorted(set(pii) - {'mode', 'on_unavailable', 'language_service', 'regex'}))})")
+    mode = pii.get("mode")
+    if mode not in PII_MODES:
+        errs.append(f"{scope}: pii.mode must be one of {list(PII_MODES)}")
+    if pii.get("on_unavailable", "block") not in PII_ON_UNAVAILABLE:
+        errs.append(f"{scope}: pii.on_unavailable must be block (default: refuse the call when the check can't run) or allow")
+    ls, rg = pii.get("language_service"), pii.get("regex")
+    if mode in ("detect", "redact", "block") and ls is None and rg is None:
+        errs.append(f"{scope}: pii.mode {mode} needs language_service, regex or both")
+    if ls is not None:
+        if not isinstance(ls, dict) or set(ls) - {"language", "min_confidence", "categories", "exclude"}:
+            errs.append(f"{scope}: pii.language_service: a mapping of language, min_confidence, categories, exclude "
+                        "(use {} for the defaults)")
+        else:
+            if not PII_LANGUAGE_RE.match(str(ls.get("language", "en"))):
+                errs.append(f"{scope}: pii.language_service.language: a language code such as th or en")
+            mc = ls.get("min_confidence", 0.8)
+            if isinstance(mc, bool) or not isinstance(mc, (int, float)) or not 0 <= mc <= 1:
+                errs.append(f"{scope}: pii.language_service.min_confidence: a number from 0 to 1 (default 0.8)")
+            for key in ("categories", "exclude"):
+                v = ls.get(key, [])
+                if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                    errs.append(f"{scope}: pii.language_service.{key}: a list of category names")
+                elif set(v) - PII_LANGUAGE_CATEGORIES:
+                    errs.append(f"{scope}: pii.language_service.{key}: not a GA Azure AI Language category: "
+                                f"{', '.join(sorted(set(v) - PII_LANGUAGE_CATEGORIES))} (names are case-sensitive; "
+                                "preview categories aren't accepted; for other formats use a regex pattern)")
+            if isinstance(ls.get("categories"), list) and isinstance(ls.get("exclude"), list) \
+                    and set(ls["categories"]) & set(ls["exclude"]):
+                errs.append(f"{scope}: pii.language_service: a category can't be in both categories and exclude")
+    if rg is not None:
+        if not isinstance(rg, dict) or set(rg) - {"patterns", "custom"}:
+            errs.append(f"{scope}: pii.regex: a mapping of patterns (names from templates/pii-patterns.yaml) and custom")
+        else:
+            pats, custom = rg.get("patterns") or [], rg.get("custom") or {}
+            if not isinstance(pats, list) or not all(isinstance(x, str) for x in pats):
+                errs.append(f"{scope}: pii.regex.patterns: a list of names from templates/pii-patterns.yaml")
+            elif set(pats) - set(library):
+                errs.append(f"{scope}: pii.regex.patterns: not in templates/pii-patterns.yaml: "
+                            f"{', '.join(sorted(set(pats) - set(library)))} (shared: {', '.join(sorted(library))})")
+            if not isinstance(custom, dict):
+                errs.append(f"{scope}: pii.regex.custom: a mapping of name -> regex, must_match, must_not_match")
+            else:
+                for name, p in custom.items():
+                    if name in library:
+                        errs.append(f"{scope}: pii.regex.custom.{name}: a shared pattern has this name; list it under patterns")
+                    errs += check_pii_pattern(f"{scope}: pii.regex.custom", name, p)
+            if not pats and not custom:
+                errs.append(f"{scope}: pii.regex needs patterns, custom or both")
+    return errs
+
+
+def pii_settings(a):
+    """The agent's PII settings as the agent operation policy's placeholders (variables read by fragment agent-pii).
+    An agent without pii gets mode off: the fragment does nothing."""
+    pii = a.get("pii") or {}
+    ls = pii.get("language_service") if isinstance(pii.get("language_service"), dict) else None
+    rg = pii.get("regex") or {}
+    library = pii_library()
+    patterns = ([{"name": n, "regex": library[n]["regex"]} for n in rg.get("patterns") or []]
+                + [{"name": n, "regex": p["regex"]} for n, p in (rg.get("custom") or {}).items()])
+    def attr(v):   # an XML attribute value (the template has value="__X__")
+        return str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    return {
+        "PII_MODE": pii.get("mode", "off"),
+        "PII_ON_UNAVAILABLE": pii.get("on_unavailable", "block"),
+        "PII_LANGUAGE_SERVICE": "true" if ls is not None else "false",
+        "PII_LANGUAGE": attr((ls or {}).get("language", "en")),
+        "PII_CATEGORIES": ",".join((ls or {}).get("categories") or []) or "all",
+        "PII_EXCLUDE": ",".join((ls or {}).get("exclude") or []) or "none",
+        "PII_MIN_CONFIDENCE": str(round(float((ls or {}).get("min_confidence", 0.8)) * 100)),
+        "PII_PATTERNS": attr(json.dumps(patterns, ensure_ascii=True)),   # Thai as \\uXXXX: plain ASCII in the policy
+    }
+
+
+def pii_probes(a):
+    """Smoke-test messages that the agent's PII check must catch: (text, expected category). One through the Language
+    service (an email address) when the agent uses it for Email, one through its first regex pattern."""
+    pii = a.get("pii") or {}
+    if pii.get("mode", "off") == "off":
+        return []
+    probes, ls, rg = [], pii.get("language_service"), pii.get("regex") or {}
+    if isinstance(ls, dict) and (not ls.get("categories") or "Email" in ls["categories"]) \
+            and "Email" not in (ls.get("exclude") or []):
+        probes.append(("Please send the receipt to pii.probe@example.com", "Email"))
+    library = pii_library()
+    named = [(n, library[n]) for n in rg.get("patterns") or []] + list((rg.get("custom") or {}).items())
+    if named:
+        probes.append((named[0][1]["must_match"][0], named[0][0]))
+    return probes
+
+
+def pii_doc(a):
+    """What the agent's Developer Portal page says about the PII check."""
+    pii = a.get("pii") or {}
+    mode = pii.get("mode", "off")
+    if mode == "off":
+        return ""
+    ls, rg = pii.get("language_service"), pii.get("regex") or {}
+    what = []
+    if isinstance(ls, dict):
+        what.append(", ".join(f"`{c}`" for c in ls.get("categories") or []) or "all personal data categories")
+    what += [f"`{n}`" for n in (rg.get("patterns") or []) + list(rg.get("custom") or {})]
+    action = {
+        "detect": "and passes your request on unchanged; the response header `x-pii-detected` lists what it found "
+                  "(categories and counts, never the values)",
+        "redact": "and replaces it with tags such as `[Email]` before the agent sees it; the response header "
+                  "`x-pii-detected` lists what was replaced (categories and counts, never the values)",
+        "block": "and refuses a message that contains any with `400 pii_detected` (the categories found are in the "
+                 "error); the agent never receives it",
+    }[mode]
+    unavailable = (" If the check can't run, the call is refused with `503 pii_check_unavailable` (or `413 "
+                   "pii_check_too_large` for a message over about 25,000 characters)."
+                   if pii.get("on_unavailable", "block") == "block" and mode != "detect" else "")
+    return (f"\n\n**Personal data:** the gateway checks your messages for {', '.join(what)} {action}."
+            + unavailable)
 
 
 def validate_toolboxes(scope, project, a):
@@ -1421,13 +1639,16 @@ def agent_operation_doc(p, a):
             f"Foundry address and {who} No subscription key."
             f"\n\n{usage}\n\nBody, query string, `traceparent` and session/conversation IDs pass through; responses "
             f"are Foundry's. The gateway serves the evaluated version only. **Limits per caller:** "
-            f"{g['rate_limit_per_minute']} calls a minute, {g['quota_per_day']:,} a day." + tools)
+            f"{g['rate_limit_per_minute']} calls a minute, {g['quota_per_day']:,} a day." + tools + pii_doc(a))
 
 
 def template(name, **values):
     text = read(os.path.join(ROOT, "templates"), name)
     for key, value in values.items():
         text = text.replace(f"__{key}__", str(value))
+    left = sorted(set(re.findall(r"__[A-Z][A-Z_]*__", text)))
+    if left:
+        sys.exit(f"templates/{name}: placeholders not filled: {', '.join(left)}")
     return text
 
 
@@ -1667,14 +1888,16 @@ def register(name):
             "description": agent_operation_doc(p, a)}})
     print(f"  API {api_id} at /{g['path']}: {len(wanted)} operation(s), {len(live)} agent(s) served")
 
-    arm("PUT", f"apis/{api_id}/policies/policy", {"properties": {"format": "rawxml", "value": template(
-        "project-policy.xml", RATE=g["rate_limit_per_minute"], QUOTA=g["quota_per_day"])}})
+    # <base /> first in every section (Azure Policy, Deny in the client's subscriptions): the project's limits run in
+    # each agent operation policy, after the agent's caller check (templates/agent-operation-policy.xml).
+    arm("PUT", f"apis/{api_id}/policies/policy", {"properties": {"format": "rawxml", "value": template("project-policy.xml")}})
     for op_id, (a, m) in wanted.items():
         ag = a["gateway"]
         arm("PUT", f"apis/{api_id}/operations/{op_id}/policies/policy",
             {"properties": {"format": "rawxml", "value": template(
                 "agent-operation-policy.xml", PROJECT=name, AGENT=a["name"], KIND=a["kind"], ACCESS=",".join(a["access"]), RATE=ag["rate_limit_per_minute"],
-                QUOTA=ag["quota_per_day"])}})
+                PROJECT_RATE=g["rate_limit_per_minute"], PROJECT_QUOTA=g["quota_per_day"],
+                QUOTA=ag["quota_per_day"], **pii_settings(a))}})
     print("  project and agent policies applied")
 
     ensure_product(g["product"])
@@ -1814,6 +2037,30 @@ def smoke(name):
             if not ok:
                 failures.append(f"{a['name']}: {t['input'][:45]}: HTTP {r.status_code}, "
                                 f"answer: {text[:200] or r.text[:200]}")
+        # PII check (agent.yaml pii, fragment agent-pii): a message with personal data must be caught as configured.
+        for text, category in pii_probes(a):
+            mode = a["pii"]["mode"]
+            for attempt in range(6):   # 503 while a new role on the Language account applies; 5xx upstream
+                r = requests.post(url, headers=headers(kinds[0]), json={"input": text}, timeout=180)
+                if r.status_code not in (401, 403, 404, 500, 502, 503, 504) and not transient_error(r):
+                    break
+                time.sleep(15)
+            detected, check = r.headers.get("x-pii-detected", ""), r.headers.get("x-pii-check", "")
+            found = category in [x.split(":")[0] for x in detected.split(",")]
+            if mode == "block":
+                try:
+                    code = (r.json().get("error") or {}).get("code")
+                except ValueError:
+                    code = ""
+                ok = r.status_code == 400 and code == "pii_detected" and found
+            else:
+                ok = r.status_code == 200 and found and check in ("ok", "regex-only")
+            ran += 1
+            print(f"  {'PASS' if ok else 'FAIL'}  HTTP {r.status_code}  {a['name']} PII {mode}: {category} "
+                  f"(x-pii-detected: {detected or '-'}, x-pii-check: {check or '-'})")
+            if not ok:
+                failures.append(f"{a['name']}: PII {mode} probe for {category}: HTTP {r.status_code}, "
+                                f"x-pii-detected '{detected}', x-pii-check '{check}': {r.text[:200]}")
     if failures:
         sys.exit("Smoke test failed:\n  " + "\n  ".join(failures))
     summary(f"**{name}**: smoke test passed ({ran} checks through the gateway)")

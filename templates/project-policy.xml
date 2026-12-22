@@ -1,15 +1,11 @@
-<!-- AI gateway policy for a Foundry project API (all agents): only this project's values. The logic is in shared
-     policy fragments (ai-gateway repository, gateway/policy-fragments/, deployed once per APIM by gateway-policy-deployment). Placeholders
-     __RATE__ and __QUOTA__ are filled by scripts/agent_pipeline.py. Agent-specific rules are operation policies. -->
+<!-- AI gateway policy for a Foundry project API (all agents). <base /> first in every section (Azure Policy "API
+     Management policies should inherit parent scope policies using <base />"), so the project's limits and
+     project-inbound run in each agent operation policy, after the agent's caller check (templates/
+     agent-operation-policy.xml): they count per caller and replace the caller's token, which the caller check reads
+     first. Here: the correlation ID on the response (project-outbound). The forward is the all-APIs policy's. -->
 <policies>
   <inbound>
     <base />
-    <set-variable name="project-rate" value="@(__RATE__)" />
-    <!-- Project daily quota per caller (token object ID, set by agent-caller): here, not in the fragment (quota-by-key takes no expression in calls). -->
-    <quota-by-key calls="__QUOTA__" renewal-period="86400"
-        counter-key="@(context.Variables.GetValueOrDefault&lt;string&gt;(&quot;caller-oid&quot;, context.Request.IpAddress) + &quot;|project&quot;)" />
-    <!-- Project rate limit, correlation ID, forward to the Responses API, managed identity. -->
-    <include-fragment fragment-id="project-inbound" />
   </inbound>
   <backend>
     <base />

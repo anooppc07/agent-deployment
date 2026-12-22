@@ -3,7 +3,11 @@
      (ai-gateway repository, gateway/policy-fragments/, deployed once per APIM by gateway-policy-deployment):
        tool-caller  only an agent whose own identity holds tool.${project}.${tool} (or tool.${project}.all) on the
                     gateway's agent app; removes the caller's token
-       tool-route   kill switches (503), calls per minute per calling agent, refuses MCP tools the owner didn't expose -->
+       tool-route   kill switches (503), calls per minute per calling agent, refuses MCP tools the owner didn't expose
+     <base /> first in every section (Azure Policy "API Management policies should inherit parent scope policies using
+     <base />", Deny in the client's subscriptions; checked by ci: scripts/check_apim_policies.py). The forward is the
+     all-APIs policy's (ai-gateway, gateway/policy-global/all-apis.xml): stream-response makes it pass each MCP event
+     (Server-Sent Events) on as it arrives (buffer-response="false"). -->
 <policies>
   <inbound>
     <base />
@@ -13,6 +17,8 @@
     <set-variable name="tool-names" value="${tool_names}" />
     <set-variable name="tool-rate" value="@(${rate})" />
     <set-variable name="tool-callers" value="${tool_callers}" />
+    <!-- MCP streams (Server-Sent Events): the all-APIs policy's forward passes each event on as it arrives. -->
+    <set-variable name="stream-response" value="@(true)" />
     <include-fragment fragment-id="tool-caller" />
     <include-fragment fragment-id="tool-route" />
 %{ if backend_leaf != "mcp" ~}
@@ -27,8 +33,7 @@
 %{ endif ~}
   </inbound>
   <backend>
-    <!-- MCP streams (Server-Sent Events): pass each event on as it arrives. -->
-    <forward-request buffer-response="false" />
+    <base />
   </backend>
   <outbound>
     <base />
