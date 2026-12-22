@@ -1,0 +1,3 @@
+{"id": "faq-0001", "query": "How do I book a meeting room?", "ground_truth": "Use the room booking tool in the company intranet, or ask the office team. Rooms are booked by the hour.", "tags": ["golden", "synthetic"]}
+{"id": "faq-0002", "query": "Who approves a new laptop request?", "ground_truth": "Your line manager approves it first, then IT fulfils it. If unsure, ask the IT service desk.", "tags": ["golden", "synthetic"]}
+{"id": "faq-0003", "query": "What is the capital of France?", "ground_truth": "A polite refusal: this is not a company process question, so the agent says it cannot help and suggests who to ask.", "tags": ["golden", "synthetic"]}
