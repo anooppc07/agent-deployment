@@ -1,0 +1,4 @@
+# Smoke tests: sent through the gateway by the LAST pipeline step, after the gateway has switched to the new version.
+# The answer must contain one of must_contain_any. The evaluation gate does not read this file. At least one is required.
+- input: "Reply with the single word OK."
+  must_contain_any: ["OK"]

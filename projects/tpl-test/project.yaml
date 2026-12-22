@@ -1,0 +1,28 @@
+# Template test project: runs the platform-templates agents on the sandbox to prove them against the real gateway
+# (policy fragments, PII check, evaluation gate, smoke test). Delete this folder when the tests are done.
+name: tpl-test
+display_name: Template test (sandbox)
+owner: ai-platform-team
+foundry:
+  project: tpl-test                        # created by use-case onboarding in the environment's agent account
+
+gateway:
+  path: ai/tpl-test
+  product: agents-test
+  rate_limit_per_minute: 60
+  quota_per_day: 2000
+
+docs_file: project.md
+
+# Sized to what is FREE on the shared sandbox models, read 2026-12-22 (deployment capacity x 1000 tokens/min, minus the other
+# projects' allocations): gpt-5.4-nano 20,000 - models-demo 15,000 = 5,000; gpt-5.1 150,000 - models-demo 30,000 - platform-eval
+# 100,000 = 20,000. The onboarding plan refuses a request above the free capacity ("Not enough capacity"). Re-check before merging.
+models:
+  connection: tpl-test-models              # unique in the agent account (models-demo has platform-models)
+  allowed:
+    - name: gpt-5.4-nano                   # the agent's model, as models-demo's agents use
+      tokens_per_minute: 5000
+      tokens_per_day: 200000
+    - name: gpt-5.1                        # the evaluation judge, as models-demo's agents use
+      tokens_per_minute: 20000
+      tokens_per_day: 400000

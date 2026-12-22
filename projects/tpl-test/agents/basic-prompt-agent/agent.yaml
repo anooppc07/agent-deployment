@@ -1,0 +1,29 @@
+# Prompt agent (no code): instructions and a model. The pipeline deploys it to Foundry and publishes it on the AI
+# gateway as an operation of the project's API:
+#   POST https://<apim>.azure-api.net/<project's gateway path>/basic-prompt-agent/responses
+# A change to this folder, merged to main, creates a new version, evaluates it, and only then switches the gateway to it.
+name: basic-prompt-agent                   # EDIT: the folder name must equal this (lowercase letters, digits, hyphens)
+display_name: Basic prompt agent           # EDIT
+description: "Answers short questions from an internal FAQ. Example agent, replace with what yours does."   # EDIT
+owner: ai-platform-team
+model: tpl-test-models/gpt-5.4-nano           # EDIT: <your project's models.connection>/<a model in its models.allowed>
+instructions_file: instructions.md
+access: [foundry]                          # the caller's own Foundry role decides (their Foundry token is forwarded). The sandbox has no gateway agent app (agents-app-id: not-configured), so [gateway] could not be called; the template keeps [gateway] for environments that have one
+
+gateway:
+  rate_limit_per_minute: 30                # EDIT: per-agent limits, whole numbers above zero
+  quota_per_day: 500
+
+# What the gateway does with personal data in what callers SEND this agent (platform README, "PII check per agent").
+# redact: each finding becomes a tag such as [THMobile] before the agent sees it, so Foundry never stores the value.
+# It checks only the caller's own text. It does not check the agent's answers, tool results or traces.
+# It needs the gateway's agent-pii fragment; if that is missing the release smoke test fails, it does not pass silently.
+pii:
+  mode: redact
+  on_unavailable: block              # block (default): refuse the call if the check cannot run; allow: pass it on
+  regex:                             # shared Thai patterns (templates/pii-patterns.yaml); no Language account needed
+    patterns: [THBankAccount, THBankAccountKeyword, THMobile]
+
+docs_file: docs.md
+tests_file: tests.yaml
+evals_file: evals.yaml

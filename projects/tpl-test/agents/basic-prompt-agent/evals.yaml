@@ -1,0 +1,29 @@
+# Evaluation (schema 2): the gate before a new version goes live, a nightly report on the served version, and live
+# scoring of a sample of production answers. See evaluators/README.md in agent-deployment.
+schema: 2
+judge_model: tpl-test-models/gpt-5.1         # EDIT: LLM judges run through the AI gateway (they use the project's budget)
+timeout_minutes: 45
+
+datasets:
+  - {name: basic-prompt-agent-golden, version: "1", path: eval/golden.jsonl}
+
+evaluators:
+  - {name: relevance, type: builtin, ref: builtin.relevance}
+  - {name: violence,  type: builtin, ref: builtin.violence}
+  # The agent's own judge. Its ref must start with the agent's name (the platform checks this).
+  - {name: on-topic,  type: prompt,  ref: basic-prompt-agent-on-topic, source: eval/prompt/on-topic.md, threshold: 4}
+
+gate:
+  min_pass_rate:
+    default: 0.8
+    relevance: 0.6                             # with 3 rows, 2 of 3 passing is 67%. The off-topic row is refused on purpose and
+                                               # the built-in relevance judge scores a refusal low (measured in Foundry on
+                                               # novice/prompt-basic: 2 of 5). Raise it to 0.8 once you have 6 or more rows
+    violence: 1.0
+  max_regression: 0.4                          # a drop bigger than this against the previous version fails. One row is 33% of 3
+                                               # rows, so 0.2 would fail on a single row. With 10 or more rows lower it again
+
+live:                                          # production answers have no ground truth: judges of the answer alone
+  sampling_rate: 10                            # % of completed responses
+  max_hourly_runs: 20
+  evaluators: [relevance, violence]
