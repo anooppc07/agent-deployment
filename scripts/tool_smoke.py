@@ -2,7 +2,16 @@
 
   tool_smoke.py <project> <tool>          (environment: the job's variables, see platform_env.py)
 
-For projects/<project>/tools/<tool>/: tool calls are authorized per agent, so
+For projects/<project>/tools/<tool>/, in the gateway's mode (named value agents-app-id, as use-case onboarding reads it):
+
+With no agent app ("not-configured" or missing): tool calls are authorized per PROJECT (the gateway's tool-caller checks
+the tool's shared projects), so
+  1. an identity that isn't a project the tool is shared with (the pipeline's own, token for Foundry) is refused
+     (401 CALLER_NOT_ALLOWED), and
+  2. the owner's tests pass through a temporary RemoteTool connection with authType ProjectManagedIdentity (audience
+     https://cognitiveservices.azure.com), the same connection use-case onboarding creates in this mode.
+
+With an agent app: tool calls are authorized per agent, so
   1. a project's identity (the old way) is refused (401), and
   2. an identity with a token for the gateway's agent app but without the tool's role (the pipeline's own: it holds
      agents.all) is refused (403 CALLER_NOT_ALLOWED);
@@ -14,7 +23,7 @@ For projects/<project>/tools/<tool>/: tool calls are authorized per agent, so
 Consumers' own connections (use-case onboarding) are not involved.
 
 Sign-in: Azure CLI. The identity needs Reader on APIM, and on the Foundry project: write connections, Foundry User.
-Environment: AGENTS_APP_ID (the gateway's agent app).
+Environment: AGENTS_APP_ID (the gateway's agent app; the gateway's named value decides the mode).
 """
 import os
 import sys
@@ -75,10 +84,20 @@ def main(project, tool):
                   f"Microsoft.CognitiveServices/accounts/{fd['account_name']}/projects/{fp}")
     rows, failed = ["| Check | Result |", "|---|---|"], []
 
-    # 1-2. Per-agent access: a project-style token, and a token for the agent app without the tool's role.
-    app = os.environ["AGENTS_APP_ID"]
-    for label, scope, want in (("A project's identity (token for Foundry)", "https://cognitiveservices.azure.com/.default", 401),
-                               ("An identity without the tool's role (token for the agent app)", f"{app}/.default", 403)):
+    apim = f"/subscriptions/{g['subscription_id']}/resourceGroups/{g['resource_group']}/providers/Microsoft.ApiManagement/service/{g['apim_name']}"
+    # The gateway's mode, as use-case onboarding reads it: no agent app ("not-configured" or missing) means tools take the
+    # calling project's identity; otherwise the calling agent's identity with the tool's role.
+    nv = arm("GET", f"{apim}/namedValues/agents-app-id", "2024-05-01", ok=(200, 404))
+    app = nv.json()["properties"].get("value", "") if nv.status_code == 200 else ""
+    no_app = app in ("", "not-configured")
+    rows.append(f"| Gateway mode | {'no agent app: tools take the calling project identity' if no_app else 'agent app: tools take the calling agent identity'} |")
+
+    # 1-2. Who is refused: per project with no agent app; per agent (project-style token, token without the role) otherwise.
+    checks = ((("An identity that isn't a project the tool is shared with (token for Foundry)",
+                "https://cognitiveservices.azure.com/.default", 401),) if no_app else
+              (("A project's identity (token for Foundry)", "https://cognitiveservices.azure.com/.default", 401),
+               ("An identity without the tool's role (token for the agent app)", f"{app}/.default", 403)))
+    for label, scope, want in checks:
         token = cred.get_token(scope).token
         r = requests.post(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
                           json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, timeout=60)
@@ -87,7 +106,6 @@ def main(project, tool):
         if r.status_code != want:
             failed.append("access per agent")
 
-    apim = f"/subscriptions/{g['subscription_id']}/resourceGroups/{g['resource_group']}/providers/Microsoft.ApiManagement/service/{g['apim_name']}"
     off = []
     for ks in ("ks-gateway-all", f"ks-tool-{project}-{tool}"):
         v = arm("GET", f"{apim}/namedValues/{ks}", "2024-05-01", ok=(200, 404))
@@ -107,9 +125,10 @@ def main(project, tool):
     try:
         if tests:
             arm("PUT", conn_path, "2025-04-01-preview", {"properties": {
-                "category": "RemoteTool", "group": "GenericProtocol", "target": url, "authType": "AgenticIdentityToken",
-                "audience": f"api://{app}", "isSharedToAll": False, "credentials": {},
-                "metadata": {"type": "custom_MCP"}}})
+                "category": "RemoteTool", "group": "GenericProtocol", "target": url,
+                "authType": "ProjectManagedIdentity" if no_app else "AgenticIdentityToken",
+                "audience": "https://cognitiveservices.azure.com" if no_app else f"api://{app}",
+                "isSharedToAll": False, "credentials": {}, "metadata": {"type": "custom_MCP"}}})
             time.sleep(10)
             model = f"{(p.get('models') or {}).get('connection', 'platform-models')}/{p['models']['allowed'][0]['name']}"
             client.agents.create_version(agent_name=agent, description=(
@@ -134,8 +153,9 @@ def main(project, tool):
                 if calls:
                     break
             if failure:
-                rows.append(f"| {x['tool']} (expect {expect}) | FAIL: response failed: {failure}. Does `{identity}` hold "
-                            f"tool.{project}.all on the agent app? (README: Tools) |")
+                hint = (f"Is Foundry project `{fp}` among the tool's callers (tool-callers in the tool's gateway policy)?"
+                        if no_app else f"Does `{identity}` hold tool.{project}.all on the agent app? (README: Tools)")
+                rows.append(f"| {x['tool']} (expect {expect}) | FAIL: response failed: {failure}. {hint} |")
                 failed.append(x["tool"])
                 continue
             errors = [str(getattr(c, "error", None) or "") for c in calls]
