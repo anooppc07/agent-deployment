@@ -19,7 +19,7 @@ Azure with GitHub OIDC (no secrets).
 | **use-case-onboarding** | each project whose `project.yaml` changed: the Foundry project, its model API (limits, content safety), its allocation, the AI Gateway connection, a connection per tool in `tools.use`; then a temporary agent answers through each model, another identity is refused, and the Developer Portal is published | `_project.yml` | `model-<env>` | `ai-gateway-model-access-<project>-<env>.tfstate` |
 | **agent-deploy** | each project with agent changes: validate; new Foundry versions for changed agents (hosted: image built in the environment's registry); **evaluation gate** (every evaluator at `min_pass_rate`, else the gateway keeps the previous version); **approval** of the new versions with their scores (environment `agent-<env>-release`); register the agent API `ai/<project>` pinned to the evaluated versions, kill switches, product (and lists the agent roles callers need); Developer Portal; smoke tests through the gateway with each agent's access checks (and the wrong credentials refused) | `_agents.yml` | `agent-<env>`, `agent-<env>-release` (approval) | none (APIM and Foundry are the record) |
 | **skills-release** | each project whose skills or toolboxes changed: validate, security scan, script tests; changed skills published as new versions (not the default) and tested through a candidate toolbox version; **approval** with the release plan (environment `agent-<env>-release`); the candidates become the defaults; integrity check (Foundry serves exactly what Git has). Also rollback and a daily integrity check. See [Skills (PromptOps)](#skills-promptops) | `_skills.yml` | `agent-<env>`, `agent-<env>-release` (approval) | none (Foundry is the record) |
-| `ci` | checks on every pull request and merge, no Azure: every definition valid (skills: also the security scan and script tests), hosted agents compile, Terraform plan tests | — | — | — |
+| `ci` | checks on every pull request and merge, no Azure: every APIM policy template starts each section with `<base />` ([APIM policies](#apim-policies-base-first)), every definition valid (skills: also the security scan and script tests), hosted agents compile, Terraform plan tests | — | — | — |
 
 **Approvals.** Every change to `main` is a pull request approved by its code owners (`.github/CODEOWNERS`): the
 AI platform for what a project may use (`project.yaml`) and for the pipelines; the use-case owner for the project's
@@ -264,7 +264,7 @@ gateway repository's files, and stops with a clear message if the gateway isn't 
 |---|---|
 | `projects/<project>/project.yaml` | Foundry project, environment, gateway path and product, project limits, models and content safety |
 | `projects/<project>/project.md` | API documentation in the Developer Portal |
-| `projects/<project>/agents/<agent>/agent.yaml` | name, kind (prompt or hosted), description, owner, model (`<connection>/<model>`), agent limits; hosted: code, size, protocols, environment |
+| `projects/<project>/agents/<agent>/agent.yaml` | name, kind (prompt or hosted), description, owner, model (`<connection>/<model>`), agent limits, PII check (`pii`, optional); hosted: code, size, protocols, environment |
 | `projects/<project>/agents/<agent>/instructions.md` | the agent's instructions (prompt agents; optional for hosted agents) |
 | `projects/<project>/agents/<agent>/src/` | hosted agents: the code, its dependency files, `Dockerfile` and `.dockerignore` (`container.source_dir`) |
 | `projects/<project>/agents/<agent>/env/<environment>.env` | hosted agents: settings for one environment (environment variables, no secrets); `*.env.sample` files are ignored samples |
@@ -277,7 +277,9 @@ gateway repository's files, and stops with a clear message if the gateway isn't 
 | `projects/<project>/skills/<skill>/` | a skill: `SKILL.md`, `references/`, `scripts/`, `assets/`, and its release tests `tests.yaml`; see [Skills (PromptOps)](#skills-promptops) |
 | `projects/<project>/toolboxes/<toolbox>.yaml` | a toolbox: the project skills it serves to agents |
 | `onboarding/terraform` | use-case onboarding stack (state `ai-gateway-model-access-<project>-<env>.tfstate`) |
-| `templates/` | the agent operation and project API policies: each agent's and project's own values, plus the shared fragments by name |
+| `templates/pii-patterns.yaml` | shared regex patterns for the agents' PII check (platform team), each with examples that `ci` runs; see [PII check per agent](#pii-check-per-agent) |
+| `templates/` | the agent operation and project API policies: each agent's and project's own values, plus the shared fragments by name ([APIM policies](#apim-policies-base-first)) |
+| `scripts/check_apim_policies.py` | `ci`: every APIM policy template starts each section with `<base />` |
 | `scripts/agent_pipeline.py` | `validate`, `deploy`, `evaluate`, `release-plan`, `register`, `smoke` |
 | `scripts/set_release_reviewers.sh` | who approves agent and skill releases in an environment (GitHub environment `agent-<env>-release`) |
 | `scripts/skills_pipeline.py` | skills-release: `validate`, `scan`, `test-scripts`, `candidate`, `promote`, `rollback`, `check` |
@@ -386,6 +388,141 @@ category is blocked at severity >= its threshold, so the same prompt must be **b
 2) and **answered** in `models-demo` (platform default 4); either result being wrong fails the run. The step summary
 shows the expected and actual result per project.
 
+## PII check per agent
+
+Each agent chooses what the gateway does with personal data in what **callers send it** (`agent.yaml` `pii`; shared
+fragment `agent-pii`, gateway repository). Different use cases need different things, so nothing is on by default:
+an agent without `pii` isn't checked. Two detectors, either or both:
+
+- **Azure AI Language** PII detection (`language_service`), in Southeast Asia: names, emails, phone numbers, Thai
+  national IDs, card numbers and about 150 other categories. Only GA categories are accepted (`ci` rejects preview
+  ones and typos; names are case-sensitive).
+- **Regex patterns** (`regex`) for what Language doesn't detect, such as Thai bank account numbers: shared ones from
+  `templates/pii-patterns.yaml` by name, or the agent's own (`custom`). They run first, at the gateway.
+
+```yaml
+pii:
+  mode: redact                  # off | detect | redact | block
+  on_unavailable: block         # block (default) | allow: if the Language service is down
+  language_service:             # Azure AI Language; {} for the defaults
+    language: th                # default en
+    min_confidence: 0.8         # 0-1, default 0.8
+    categories: [Person, Email, PhoneNumber, Address, THPopulationIdentificationCode, CreditCardNumber]  # default: all
+    exclude: [Date]
+  regex:
+    patterns: [THBankAccount, THBankAccountKeyword, THMobile]   # templates/pii-patterns.yaml
+    custom:                     # this agent only
+      EmployeeId:
+        regex: '\bEMP-?\d{6}\b'
+        must_match: ["EMP-123456"]       # tests of the regex (ci, smoke test); not deployed
+        must_not_match: ["EMP-12345"]
+```
+
+### Example settings
+
+No agent in this repository sets `pii` yet, so none is checked. The `proj-default` agents below are samples in the
+upstream repository (DeepuMM/agent-deployment), not here:
+
+| Agent | Setting | Why |
+|---|---|---|
+| `proj-default/expense-claim-agent` | `redact`, Language (`th`: Person, Email, PhoneNumber, Thai ID, card, IBAN) + regex (`THBankAccount`, `THBankAccountKeyword`, `THMobile`, custom `EmployeeId`) | employees paste ID, phone or bank details into claims; the agent doesn't need them, so it gets tags instead and still answers |
+| `proj-default/leave-policy-agent` | `block`, Language (`en`: Email, PhoneNumber, Thai ID, card) + regex (`THMobile`) | leave questions never need these, so a message containing one is refused. Person and Address are left out on purpose: names and places are ordinary in leave questions |
+| `proj-default/expense-policy-agent` | `mode: off` | general policy answers, nothing stored: **skips the check** (shown explicitly) |
+| every `models-demo` agent | no `pii` | **skips the check** (the default) |
+
+### Skip the check for an agent
+
+Either leave `pii` out of `agent.yaml` (the default), or write it explicitly so the choice is visible in review:
+
+```yaml
+pii:
+  mode: off        # no check, no Language call, no cost; `off` needs no quotes (the pipeline reads YAML's false as off)
+```
+
+Both give the same policy: the agent's operation policy still includes `agent-pii`, which returns at once for mode
+`off`; there are no `x-pii-*` headers and nothing about personal data on the agent's portal page. To turn the check
+off for an agent that had it, change `mode` to `off` (or remove `pii`) and release: no new agent version is needed.
+
+### Modes and failures
+
+| Mode | The gateway |
+|---|---|
+| `off` (or no `pii`) | does nothing; no Language call |
+| `detect` | passes the request on unchanged; the response header `x-pii-detected` lists the categories and counts found (never the values) |
+| `redact` | replaces each finding with `[Category]` (or `[PatternName]`) before the agent sees it, so Foundry never stores the values |
+| `block` | refuses the request: `400 pii_detected` with the categories; the agent never receives it |
+
+**What is checked:** the caller's own text in a Responses or Conversations request (`input` and `items`: user
+messages, string content and `input_text` parts). Not checked: the agent's instructions, tool outputs, the agent's
+answers, text that reaches the model another way (tool results, toolboxes, knowledge), and requests without a JSON
+body (a hosted agent's `invocations` payloads).
+
+**When the check can't run** (Language unavailable, a pattern takes over 100 ms, a message over about 25,000
+characters): `on_unavailable: block` (default) refuses with `503 pii_check_unavailable` or `413 pii_check_too_large`;
+`allow` passes the request on (regex findings still apply). `detect` never refuses. `x-pii-check` says how far the
+check got: `ok`, `regex-only`, `language-unavailable`, `too-large`, `not-checked`, `error`.
+
+### Regex patterns, release and smoke test
+
+A regex pattern (shared in `templates/pii-patterns.yaml`, or an agent's `custom` one) has these fields. **Only the
+name and `regex` reach the gateway**; the examples are the pattern's tests and stay in the repository:
+
+| Field | Used by | When | Deployed to APIM |
+|---|---|---|---|
+| name (`EmployeeId`) | fragment `agent-pii` | every call: the tag `[EmployeeId]` and the entry in `x-pii-detected` | yes |
+| `regex` | fragment `agent-pii` | every call: what is detected and replaced | yes |
+| `must_match` | the pipeline | `ci` (`validate`): each example must match. After release: the first one is the smoke-test message | no |
+| `must_not_match` | the pipeline | `ci` (`validate`): each example must not match | no |
+| `description` (shared patterns) | people | review | no |
+
+`register` puts only `{"name", "regex"}` per pattern into the agent's operation policy (variable `pii-patterns`).
+
+**Why the examples are required** (at least one of each): a wrong pattern fails silently at the gateway, nothing
+errors. Too narrow (`EMP\d{6}`, the dash forgotten) lets `EMP-123456` through unredacted; too broad (`\d{6}`)
+turns every 6-digit amount or claim number into `[EmployeeId]`, or with `block` refuses ordinary messages.
+`must_match` proves the pattern catches what it is for, `must_not_match` that it leaves similar text alone. They
+catch both mistakes before deployment, stop a later change from breaking an old case, show reviewers what the pattern
+means without decoding it, and the first `must_match` proves the **deployed** pattern works in the smoke test.
+
+Example (`expense-claim-agent`):
+
+```yaml
+custom:
+  EmployeeId:
+    regex: '\bEMP-?\d{6}\b'        # deployed: word boundary, EMP, optional dash, exactly 6 digits, word boundary
+    must_match: ["claim for employee EMP-123456", "EMP123456"]   # ci: must match; smoke test sends the first
+    must_not_match: ["EMP-12345", "TEMP-1234567"]               # ci: 5 digits; EMP inside TEMP and 7 digits
+```
+
+Rules `ci` checks for every pattern, with Python's `regex` package (the same as .NET, which APIM runs, for the
+syntax allowed): it compiles, is at most 300 characters, has no backreferences, nested quantifiers or `{{`/`}}`, and
+behaves as its examples say. At the gateway each pattern gets at most 100 ms per message. APIM can't read match
+positions or groups, so the whole match is replaced: keep context (such as the word "account" before a number) in a
+lookbehind `(?<=...)`, as `THBankAccountKeyword` does.
+
+**Release:** `register` writes the settings into the agent's operation policy on every release, so a `pii` change
+takes effect on the next release without a new agent version. The smoke test then sends a probe per detector (an
+email address through Language, the first regex pattern's first `must_match` example) and checks the result for the
+mode: `400 pii_detected` (block), or `200` with the category in `x-pii-detected` (detect, redact). The Developer
+Portal page of the agent says what is checked and what happens. Evaluations that call the agent through the gateway
+see the same redaction or refusal.
+
+Needs the gateway's `agent-pii` and `agent-pii-outbound` fragments (gateway-policy-deployment); for `language_service`,
+the environment's Language account (gateway repository, `LANGUAGE_ACCOUNT`; dev: `lang-dev-3471ad`, Southeast Asia).
+
+### Choosing settings for an agent
+
+1. **Does the agent need the personal data to do its job?** No: `redact` (it still answers) or `block` (refuse
+   outright). Yes, but you want to know how often it arrives: `detect`. Neither: `mode: off`.
+2. **`block` refuses on any finding**, so list only categories that never belong in a legitimate message for this
+   agent. Broad categories (`Person`, `Address`, `Organization`, `Date`) match ordinary text: use them with `redact`
+   or `detect`, not `block`.
+3. **Language:** set `language` to what callers mostly write (`th`, `en`); one per agent.
+4. **Regex:** use the shared patterns by name; add `custom` ones only for formats specific to the use case (an
+   employee or customer ID), each with `must_match` and `must_not_match` examples. A pattern useful to other agents
+   belongs in `templates/pii-patterns.yaml` (platform team review).
+5. **Smoke tests:** with `block`, make sure no `tests.yaml` input contains what you block.
+
 ## Projects in the dev environment
 
 | Project | Foundry project | Connection | Agent API | Tokens per minute | Content safety |
@@ -396,6 +533,7 @@ shows the expected and actual result per project.
 Agents: `models-demo`: `demo-assistant` (prompt), `basic-code-agent` (hosted, code); `proj-default`:
 `expense-policy-agent`, `leave-policy-agent` (prompt), `expense-claim-agent` (hosted, skills from the toolbox
 `expense-policy`). Skills and toolboxes: `proj-default`: skill `expense-claim-check`, toolbox `expense-policy`.
+PII check: no agent here sets `pii`, so none is checked.
 
 ## Agent kinds
 
@@ -663,6 +801,26 @@ repository also that `allowed_tools` are exposed and `require_approval: never` i
 another repository `agent-deploy` checks the same against the gateway registry before it creates the agent version.
 Hosted agents call tools from their own code.
 
+### APIM policies: base first
+
+The client's subscriptions enforce the built-in Azure Policy *API Management policies should inherit parent scope
+policies using `<base />`* with **Deny**: an API, operation or product policy is refused unless every section
+(`inbound`, `backend`, `outbound`, `on-error`) starts with `<base />` (a comment before it counts as something else).
+Every policy this repository writes follows it, and `ci` checks the templates (`scripts/check_apim_policies.py`):
+
+| Policy | Template | Shape |
+|---|---|---|
+| agent operation (per agent and method) | `templates/agent-operation-policy.xml` | `<base />`, the agent's values, `agent-caller` (who may call), `agent-guardrails` (kill switch, rate), the agent's daily quota, **the project's limits** (`project-rate`, the project's daily quota per caller, `project-inbound`), then `agent-route`. The project's limits run here, after the caller check, because they count per caller and `project-inbound` replaces the caller's token, which the caller check reads first: the same order as when the project policy ran mid-way |
+| project API | `templates/project-policy.xml` | `<base />` in every section; `project-outbound` (correlation ID on the response) |
+| tool API | `tool-deploy/terraform/policies/tool-api.xml.tftpl` | `<base />`, the tool's values, `tool-caller`, `tool-route`; `stream-response` = `true` |
+| project model API | `onboarding/terraform/policies/project-models-api.xml.tftpl` | `<base />` first in every section |
+
+A `backend` section takes one element only, so no API forwards itself: `<base />` reaches the **all-APIs policy**
+(ai-gateway repository, `gateway/policy-global/all-apis.xml`), which forwards every request and, for APIs that set the
+context variable `stream-response` (the tool APIs: MCP over Server-Sent Events), passes each event on as it arrives
+(`buffer-response="false"`). APIM's own sample content (`echo-api`, product `starter`) doesn't follow the rule; it is
+not written by any pipeline (Deny only blocks writes) and is usually deleted.
+
 ### Controls, and where each is enforced
 
 | Control | Enforced by |
@@ -672,7 +830,7 @@ Hosted agents call tools from their own code.
 | the agent's token never reaches the tool | gateway, `tool-caller` removes it; backend auth is APIM's own identity |
 | kill switches `ks-gateway-all`, `ks-tool-<project>-<tool>` (`503 AI_ROUTE_SUSPENDED`) | gateway, `tool-route` |
 | calls per minute per calling agent (`429`) | gateway, `tool-route` |
-| only exposed MCP tools: the gateway answers `tools/call` of any other tool itself with a tool error `TOOL_NOT_ALLOWED` (MCP result `isError: true`), so the server is never called and the model sees why | gateway, `tool-route` (reads the request only; responses stream through) |
+| only exposed MCP tools: the gateway answers `tools/call` of any other tool itself with a tool error `TOOL_NOT_ALLOWED` (MCP result `isError: true`), so the server is never called and the model sees why | gateway, `tool-route` (reads the request only; responses stream through: the tool policy sets `stream-response`, and the all-APIs policy's forward passes each event on as it arrives) |
 | a consumer project connects only to published tools shared with it | use-case onboarding plan (gateway registry) |
 | which exposed tools an agent sees, approval for write tools | Foundry, from the agent definition (`allowed_tools`, `require_approval`) |
 
@@ -1065,6 +1223,8 @@ Disable the agent's identity, not the blueprint it was created from (Foundry's, 
    `projects/models-demo/agents/basic-code-agent`) to `projects/<project>/agents/<new-agent>` (lowercase, digits,
    hyphens), and set its `model` and `judge_model` to the project's `<connection>/<model>`.
 2. Edit `agent.yaml` (name must match the folder), the instructions or code, docs, evaluation dataset and smoke tests.
+   Decide the PII check (`pii`: `redact`, `block`, `detect`, or leave it out to skip; see
+   [PII check per agent](#pii-check-per-agent)).
 3. Open a pull request; `ci` and the project's plan check it. Merge to deploy (stage dev).
 
 ## Add a project (use case)

@@ -76,9 +76,18 @@ run "backend_identity_and_path" {
       "<rewrite-uri template=\"/stream\" copy-unmatched-params=\"true\" />",
       "<authentication-managed-identity resource=\"api://kb-fixture\" client-id=\"{{apim-identity-client-id}}\" />",
       "{{ks-tool-kb-owner-kb-search}}", "value=\"kb_search|kb_update\"", "@(30)",
-      "fragment-id=\"tool-caller\"", "fragment-id=\"tool-route\"", "<forward-request buffer-response=\"false\" />",
+      "fragment-id=\"tool-caller\"", "fragment-id=\"tool-route\"", "<set-variable name=\"stream-response\" value=\"@(true)\" />",
     ] : strcontains(azurerm_api_management_api_policy.tool.xml_content, s)])
-    error_message = "The policy: kill switch, exposed tools, rate, backend path and identity (system- or user-assigned), streaming."
+    error_message = "The policy: kill switch, exposed tools, rate, backend path and identity (system- or user-assigned), streaming (stream-response for the all-APIs policy's forward)."
+  }
+  assert {
+    condition = alltrue([for section in ["inbound", "backend", "outbound", "on-error"] :
+    strcontains(replace(replace(azurerm_api_management_api_policy.tool.xml_content, "/[\\s]/", ""), "\n", ""), "<${section}><base/>")])
+    error_message = "<base /> first in every section (Azure Policy: API Management policies should inherit parent scope policies using <base />)."
+  }
+  assert {
+    condition     = !strcontains(azurerm_api_management_api_policy.tool.xml_content, "forward-request")
+    error_message = "The tool policy doesn't forward itself: a backend section takes only <base /> (the all-APIs policy forwards)."
   }
 }
 
