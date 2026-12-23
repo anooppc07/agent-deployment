@@ -1364,14 +1364,61 @@ def gate_evaluation(oai, a):
         testing_criteria=criteria)
 
 
+def gate_inputs(a):
+    """What a gate run's scores depend on besides the evaluation definition (evaluators and judge, gate_evaluation):
+    the golden set and the instructions given to the judge. Stored on every run, so a later run can tell whether an
+    earlier result is still comparable."""
+    sha = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()[:12]
+    return {"dataset_sha": sha(a["evals"]["dataset"]), "instructions_sha": sha(a["instructions"])}
+
+
+def scores_of(r, ev):
+    """Pass counts per evaluator of a finished run, and whether each reached min_pass_rate."""
+    scores, ok = {}, r.status == "completed"
+    for pc in (getattr(r, "per_testing_criteria_results", None) or []):
+        total = pc.passed + pc.failed
+        rate = pc.passed / total if total else 0.0
+        scores[pc.testing_criteria] = {"passed": pc.passed, "total": total, "rate": round(rate, 2)}
+        ok = ok and rate >= float(ev["min_pass_rate"])
+    return scores, ok
+
+
+# The serving version's earlier result is reused for the comparison for at most this many days (0: always re-run).
+REUSE_DAYS = float(os.environ.get("EVAL_REUSE_MAX_DAYS", "30"))
+
+
+def reusable_serving_result(oai, a, served):
+    """The comparison (P5) without a second run when nothing it depends on changed: the serving version's last
+    completed run of this same evaluation (same evaluators and judge), if it used the same golden set and instructions
+    and is at most REUSE_DAYS old. Returns (result, "") or (None, why it is re-run)."""
+    if REUSE_DAYS <= 0:
+        return None, "reuse switched off (EVAL_REUSE_MAX_DAYS=0)"
+    definition = gate_evaluation(oai, a)
+    want = gate_inputs(a)
+    for r in oai.evals.runs.list(eval_id=definition.id, order="desc", limit=50).data:
+        md = r.metadata or {}
+        if md.get("agent_version") != str(served) or r.status != "completed":
+            continue
+        if any(md.get(k) != v for k, v in want.items()):
+            return None, "its last result used another golden set or other instructions"
+        age = (time.time() - (r.created_at or 0)) / 86400
+        if age > REUSE_DAYS:
+            return None, f"its last result is {age:.0f} days old (limit {REUSE_DAYS:.0f})"
+        scores, _ = scores_of(r, a["evals"])
+        if set(scores) != set(a["evals"]["evaluators"]):
+            return None, "its last result has no score for every evaluator"
+        date = datetime.datetime.fromtimestamp(r.created_at, datetime.timezone.utc).strftime("%Y-%m-%d")
+        return {"scores": scores, "report": getattr(r, "report_url", None), "date": date}, ""
+    return None, "no earlier result of it in this evaluation"
+
+
 def run_gate(oai, a, version, label=""):
     """Evaluate one agent version; returns (passed, scores, report_url). label marks a comparison run in the summary."""
     ev = a["evals"]
     definition = gate_evaluation(oai, a)
-    dataset_sha = hashlib.sha256(json.dumps(ev["dataset"], sort_keys=True).encode()).hexdigest()[:12]
     run = oai.evals.runs.create(
         eval_id=definition.id, name=f"{a['name']} v{version}",
-        metadata={"agent_version": str(version), "dataset_sha": dataset_sha,
+        metadata={"agent_version": str(version), **gate_inputs(a),
                   "git_commit": os.environ.get("GITHUB_SHA", "local")[:40], "pipeline": "agent-deployment"},
         data_source={"type": "azure_ai_target_completions",
                      "source": {"type": "file_content", "content": [{"item": {
@@ -1390,12 +1437,7 @@ def run_gate(oai, a, version, label=""):
         if r.status in ("completed", "failed", "canceled"):
             break
         time.sleep(15)
-    scores, ok = {}, r.status == "completed"
-    for pc in (getattr(r, "per_testing_criteria_results", None) or []):
-        total = pc.passed + pc.failed
-        rate = pc.passed / total if total else 0.0
-        scores[pc.testing_criteria] = {"passed": pc.passed, "total": total, "rate": round(rate, 2)}
-        ok = ok and rate >= float(ev["min_pass_rate"])
+    scores, ok = scores_of(r, ev)
     if set(scores) != set(ev["evaluators"]):
         ok = False   # an evaluator produced no result
     need = -(-len(ev["dataset"]) * float(ev.get("min_coverage", 1.0)) // 1)   # evals.yaml min_coverage, default 1.0
@@ -1490,13 +1532,20 @@ def evaluate(name):
         served = served_version(a["name"])
         cmp = None
         if served and served != v["version"]:
-            _, current, current_report = run_gate(oai, a, served, label=" (serving, for comparison)")
+            reused, why = reusable_serving_result(oai, a, served)
+            if reused:
+                current, current_report = reused["scores"], reused["report"]
+                source = (f"v{served}'s result from {reused['date']}, reused: golden set, instructions, evaluators "
+                          "and judge unchanged")
+            else:
+                _, current, current_report = run_gate(oai, a, served, label=" (serving, for comparison)")
+                source = f"v{served} evaluated again now: {why}"
             better, rows, margin = compare(a["evals"], scores, current)
             summary(f"**{a['name']}**: v{v['version']} against the serving v{served} (same queries and judge, margin "
-                    f"{margin:.0%}): {'no regression' if better else 'REGRESSION'}\n\n"
+                    f"{margin:.0%}): {'no regression' if better else 'REGRESSION'}. Serving version: {source}\n\n"
                     "| Evaluator | Serving | New | No regression |\n|---|---|---|---|\n" + "\n".join(rows))
             cmp = {"serving_version": served, "serving_scores": current, "serving_report": current_report,
-                   "no_regression": better, "margin": margin, "rows": rows}
+                   "no_regression": better, "margin": margin, "rows": rows, "serving_source": source}
             ok = ok and better
         results[a["name"]] = {"version": v["version"], "passed": ok, "scores": scores, "report": report,
                               "model": model_of(a), "model_status": status, "comparison": cmp}
@@ -1535,6 +1584,8 @@ def approval_evidence(name, p, results):
                      f"v{c.get('serving_version', 'none')} · judge `{ev.get('judge_model')}` · "
                      f"{data} · margin {c.get('margin', ev.get('gate', {}).get('max_regression', 0)):.0%} · {links}")
         if c.get("rows"):
+            if c.get("serving_source"):
+                parts.append(f"Serving version: {c['serving_source']}.")
             parts.append("| Evaluator | Serving | New | No regression |\n|---|---|---|---|\n" + "\n".join(c["rows"]))
         else:
             # schema 2: the evaluation section compared with the previous run (max_regression); its tables are in the
