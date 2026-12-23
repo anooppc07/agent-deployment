@@ -1,0 +1,5 @@
+# Smoke tests: sent through the gateway by the LAST pipeline step, after the gateway has switched to the new version.
+# The answer must contain one of must_contain_any. The evaluation gate does not read this file. At least one is required.
+# This one needs the tool, so it also shows whether the agent's identity holds the tool role (see the README).
+- input: "What is Azure API Management? Answer in one sentence."
+  must_contain_any: ["learn.microsoft.com"]

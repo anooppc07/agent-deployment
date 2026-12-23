@@ -1,0 +1,12 @@
+# Tool tests, run by tool-deploy after the tool is published: the project's tool-smoke agent calls the tool through the
+# gateway with its own agent identity, which must hold tool.<project>.all (granted by a person, after the agent exists,
+# so the FIRST tool-deploy run is expected to fail these tests: see the README).
+#   expect: called   the agent calls `tool` and the call completes; the answer contains one of must_contain_any
+#   expect: refused  the agent calls `tool` and the gateway refuses it (misuse test: a tool that is NOT exposed)
+- input: Using Microsoft Learn, what is Azure API Management? Answer in one sentence and give the article URL.
+  tool: microsoft_docs_search
+  expect: called
+  must_contain_any: ["learn.microsoft.com"]
+- input: Call microsoft_code_sample_search with the query "APIM rate limit policy" and report exactly what it returned.
+  tool: microsoft_code_sample_search
+  expect: refused
