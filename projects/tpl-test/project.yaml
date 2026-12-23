@@ -20,12 +20,14 @@ docs_file: project.md
 models:
   connection: tpl-test-models              # unique in the agent account (models-demo has platform-models)
   allowed:
+    # gpt-5.1 is FIRST on purpose: the platform's tool test (scripts/tool_smoke.py) builds its agent on the FIRST model here,
+    # and on nano's 5,000 TPM share its second test got a 429 (tool-deploy run 51247554193, twice). The agents name their own model.
+    - name: gpt-5.1                        # first: the tool test's model, and the evaluation judge
+      tokens_per_minute: 20000
+      tokens_per_day: 400000
     - name: gpt-5.4-nano                   # the agent's model, as models-demo's agents use
       tokens_per_minute: 5000
       tokens_per_day: 200000
-    - name: gpt-5.1                        # the evaluation judge, as models-demo's agents use
-      tokens_per_minute: 20000
-      tokens_per_day: 400000
 
 tools:
   use:
