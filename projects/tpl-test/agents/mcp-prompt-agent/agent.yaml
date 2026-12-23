@@ -1,0 +1,34 @@
+# Prompt agent with a tool: answers Azure questions from Microsoft Learn through the project's own tool example-tool
+# (project/tools/example-tool), which the AI gateway fronts. Published on the gateway as:
+#   POST https://<apim>.azure-api.net/<project's gateway path>/mcp-prompt-agent/responses
+# tool-deploy publishes the tool BEFORE this agent is deployed (the pipelines run tool-deploy, onboarding, agent-deploy).
+name: mcp-prompt-agent                     # EDIT: the folder name must equal this (lowercase letters, digits, hyphens)
+display_name: MCP prompt agent             # EDIT
+description: "Answers Azure and Microsoft questions from Microsoft Learn, with links. Example agent, replace with what yours does."   # EDIT
+owner: ai-platform-team
+model: tpl-test-models/gpt-5.4-nano           # the sandbox model, as basic-prompt-agent
+instructions_file: instructions.md
+access: [foundry]                          # as basic-prompt-agent: the sandbox has no agent-app role holders for callers
+
+tools:
+  - tool: example-tool                     # a tool of this project (project/tools/example-tool). Another project's: <owner>/<tool>
+    allowed_tools: [microsoft_docs_search] # which of the tool's exposed MCP tools this agent may call
+    require_approval: never                # read-only tools only. Write tools default to always, and never is refused for them
+
+gateway:
+  rate_limit_per_minute: 30                # EDIT: per-agent limits, whole numbers above zero
+  quota_per_day: 500
+
+# What the gateway does with personal data in what callers SEND this agent (platform README, "PII check per agent").
+# redact: each finding becomes a tag such as [THMobile] before the agent sees it, so Foundry never stores the value.
+# It checks only the caller's own text. It does not check the agent's answers, tool results or traces.
+# It needs the gateway's agent-pii fragment; if that is missing the release smoke test fails, it does not pass silently.
+pii:
+  mode: redact
+  on_unavailable: block              # block (default): refuse the call if the check cannot run; allow: pass it on
+  regex:                             # shared Thai patterns (templates/pii-patterns.yaml); no Language account needed
+    patterns: [THBankAccount, THBankAccountKeyword, THMobile]
+
+docs_file: docs.md
+tests_file: tests.yaml
+evals_file: evals.yaml

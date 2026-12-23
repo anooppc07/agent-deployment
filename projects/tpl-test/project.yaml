@@ -26,3 +26,7 @@ models:
     - name: gpt-5.1                        # the evaluation judge, as models-demo's agents use
       tokens_per_minute: 20000
       tokens_per_day: 400000
+
+tools:
+  use:
+    - tpl-test/example-tool           # the tool this project owns (projects/tpl-test/tools/example-tool)

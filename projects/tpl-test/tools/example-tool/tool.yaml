@@ -1,0 +1,31 @@
+# A tool owned by your project: Microsoft Learn's public MCP server, fronted by the AI gateway. Replace the backend
+# with your own MCP server (an https endpoint that speaks MCP over streamable HTTP).
+# tool-deploy publishes it on the gateway (tools/<project>/example-tool/mcp, access check, kill switch, registry entry).
+# Agents list it in project.yaml tools.use and in agent.yaml tools:. Each calling agent's own identity must hold the
+# role tool.<project>.example-tool on the gateway's agent app, granted outside the pipeline (see the README).
+name: example-tool                         # EDIT: the folder name must equal this (lowercase letters, digits, hyphens)
+display_name: Microsoft Learn docs         # EDIT
+description: "Searches and reads Microsoft Learn documentation (Microsoft's public MCP server)."   # EDIT
+owner: ai-platform-team
+type: mcp                                  # an MCP server over streamable HTTP
+
+backend:
+  url: https://learn.microsoft.com/api/mcp # EDIT: the MCP endpoint. https, no trailing slash
+  auth: none                               # public server. managed_identity: APIM's identity, granted by the owning team
+
+# The MCP tools exposed through the gateway. Calls to any other tool on the server are refused by the gateway.
+# impact: read (no side effects) or write (changes data, sends messages, costs money). Agents need approval for write.
+tools:
+  - name: microsoft_docs_search
+    impact: read
+  - name: microsoft_docs_fetch
+    impact: read
+  # microsoft_code_sample_search is on the server but not exposed: the gateway refuses it (see tests.yaml).
+
+gateway:
+  rate_limit_per_minute: 60                # per calling Foundry project
+
+shared_with: []                            # EDIT: other Foundry projects that may connect to it. Not your own project
+
+docs_file: docs.md
+tests_file: tests.yaml

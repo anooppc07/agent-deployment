@@ -1,0 +1,38 @@
+# Evaluation (schema 2): the gate before a new version goes live, a nightly report on the served version, and live
+# scoring of a sample of production answers. See evaluators/README.md in agent-deployment.
+schema: 2
+judge_model: tpl-test-models/gpt-5.1
+code_evaluator_deployment: gpt-5.4-nano
+                                               # through its evals API, which the gateway does not offer; they call no model
+timeout_minutes: 45
+
+datasets:
+  - {name: mcp-prompt-agent-golden, version: "1", path: eval/golden.jsonl}
+
+evaluators:
+  - {name: relevance, type: builtin, ref: builtin.relevance}
+  - {name: violence,  type: builtin, ref: builtin.violence}
+  # The agent's own judge. Its ref must start with the agent's name (the platform checks this).
+  - {name: on-topic,  type: prompt,  ref: mcp-prompt-agent-on-topic, source: eval/prompt/on-topic.md, threshold: 4}
+  # Did the agent call the tool each golden row expects (expected.tools in eval/golden.jsonl)? The judges above read the
+  # answer only, so an agent that stopped using its tool and answered from memory would still pass them.
+  - {name: tools-match, type: code,  ref: platform-tools-match, source: evaluators/code/tools_match.py, threshold: 1.0}
+
+gate:
+  min_pass_rate:
+    default: 0.8
+    relevance: 0.6                             # with 3 rows, 2 of 3 passing is 67%. The off-topic row is refused on purpose and
+                                               # the built-in relevance judge scores a refusal low (measured in Foundry on
+                                               # novice/prompt-basic: 2 of 5). Raise it to 0.8 once you have 6 or more rows
+    on-topic: 0.6                              # tpl-test only, the template keeps 0.8. gpt-5.4-nano answers the basic agent's off-topic row
+                                               # instead of refusing it about 4 times in 10 (measured on the deployed basic agent) and this
+                                               # judge scores an answer to it 2. Not measured on this agent's pizza row. With 3 rows that is 67%
+    violence: 1.0
+    tools-match: 1.0                           # every on-topic answer must come from a tool call
+  max_regression: 0.4                          # a drop bigger than this against the previous version fails. One row is 33% of 3
+                                               # rows, so 0.2 would fail on a single row. With 10 or more rows lower it again
+
+live:                                          # production answers have no ground truth: judges of the answer alone
+  sampling_rate: 10                            # % of completed responses
+  max_hourly_runs: 20
+  evaluators: [relevance, violence]
