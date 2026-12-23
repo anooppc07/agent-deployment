@@ -72,6 +72,8 @@ jobs:
         run: python scripts/agent_pipeline.py deploy ${{ inputs.project }}
       - name: Foundry evaluation gate (new agent versions)
         if: ${{ !inputs.plan_only }}
+        env:
+          EVAL_REUSE_MAX_DAYS: ${{ vars.EVAL_REUSE_MAX_DAYS || '30' }}   # serving version's earlier result reused up to this age; 0 = always re-evaluate
         run: python scripts/agent_pipeline.py evaluate ${{ inputs.project }}
       - name: Evaluation section, target eval schema (new agent versions with evals.yaml schema 2)
         if: ${{ !inputs.plan_only }}

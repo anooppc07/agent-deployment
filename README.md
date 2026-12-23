@@ -179,6 +179,14 @@ rate per evaluator and its Foundry report. Above it are the evaluation tables: e
 mark, the baseline (previous run) and result, and the rows that failed. The per-row results are the run's artifact
 `eval-results-<project>-<env>-gate`.
 
+**Comparison with the serving version (evals.yaml schema 1).** Each new version is compared with the version the
+gateway serves, on the same queries and judge. The serving version isn't evaluated again when nothing its score depends
+on changed: its last result in the same Foundry evaluation (same evaluators and judge) is reused if it used the same
+golden set and instructions and is at most 30 days old (repository variable `EVAL_REUSE_MAX_DAYS`; `0` always
+re-evaluates). Otherwise it is evaluated again in the run. The summary and the approval evidence say which: "result
+from <date>, reused" or "evaluated again now", with the reason. Schema 2 agents compare with the previous run of
+their evaluation (`gate.max_regression`).
+
 **What the release switches to.** Exactly the versions that were evaluated: the `agents` job hands its state
 (`.pipeline/<project>-versions.json`, `-evals.json`) to `release` as the artifact `release-state-<project>-<env>`, and
 `register` refuses a new version without a passing evaluation from the same run.
