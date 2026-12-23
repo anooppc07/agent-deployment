@@ -2,7 +2,9 @@
 # scoring of a sample of production answers. See evaluators/README.md in agent-deployment.
 schema: 2
 judge_model: tpl-test-models/gpt-5.1
-code_evaluator_deployment: gpt-5.4-nano
+code_evaluator_deployment: text-embedding-3-small   # the only deployment in the agents account (aif-sbx-agents-8xz29): Foundry runs
+                                               # the evals API through a deployment INSIDE the project, and the code evaluator calls no model.
+                                               # gpt-5.4-nano is not one (run 51279787109: 'model resource is not found'). Untested with an embedding model
                                                # through its evals API, which the gateway does not offer; they call no model
 timeout_minutes: 45
 
