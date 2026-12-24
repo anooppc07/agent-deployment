@@ -88,7 +88,7 @@ import {
   id       = "${local.account_id}/projects/${each.key}"
 }
 
-## The project's model API: https://<apim>/models/<project>/deployments/<model>/chat/completions
+## The project's model API: https://<apim>/models/<project>/deployments/<model>/chat/completions (embedding models: /embeddings)
 ## Only this project's Foundry identity may call it (token claim xms_mirid); limits per model in the policy.
 
 resource "azurerm_api_management_api" "models" {
@@ -166,11 +166,12 @@ resource "azapi_resource" "connection" {
       metadata = {
         deploymentInPath    = "true"
         inferenceAPIVersion = var.inference_api_version
-        # Static model list (no discovery calls): only the models this project is allowed to use.
+        # Static model list (no discovery calls): only the models this project is allowed to use. Embedding models are
+        # left out: an agent can't run on one, the project's own code calls it on the model API.
         models = jsonencode([for m in values(local.models) : {
           name       = m.name
           properties = { model = { name = m.model, version = m.version, format = m.format } }
-        }])
+        } if m.api != "embeddings"])
       }
     }
   }

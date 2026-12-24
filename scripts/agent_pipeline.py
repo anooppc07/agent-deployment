@@ -343,6 +343,19 @@ def project_tools(p, apim_name):
             for u in ((p.get("tools") or {}).get("use") or []) if TOOL_USE_RE.match(str(u))}
 
 
+def refuse_embedding_models(p):
+    """An embedding model returns vectors, not answers: it can't be an agent's model or an evaluation judge."""
+    used = {(m or "").split("/")[-1] for a in p["agents"] for m in (a.get("model"), (a.get("evals") or {}).get("judge_model"))}
+    wrong = []
+    for m in sorted(used - {""}):
+        r = arm("GET", f"namedValues/model-meta-{m.replace('.', '-')}", ok=(200, 404))
+        if r.status_code == 200 and json.loads(r.json()["properties"].get("value") or "{}").get("api") == "embeddings":
+            wrong.append(m)
+    if wrong:
+        sys.exit(f"Embedding models can't be an agent's model or a judge: {', '.join(wrong)}. Call them from the project's "
+                 "own code on its model API (/embeddings).")
+
+
 def tool_registry(key):
     """The tool's registry entry on the gateway (named value tool-meta-<owner>-<tool>, written by tool-deploy)."""
     r = arm("GET", f"namedValues/tool-meta-{key.replace('/', '-')}", ok=(200, 404))
@@ -1049,6 +1062,7 @@ def deploy(name):
     from azure.ai.projects import AIProjectClient
     from azure.ai.projects.models import PromptAgentDefinition
     p = load_project(name)
+    refuse_embedding_models(p)
     project = AIProjectClient(endpoint=p["foundry_project_endpoint"], credential=cred)
     # Exposed tools and their impact, from the gateway registry (any repository's tools), for the agents' tools: lists.
     used = {tool_key(name, x["tool"]) for a in p["agents"] for x in a.get("tools") or []}
