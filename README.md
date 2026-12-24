@@ -316,7 +316,7 @@ Agents then set `model: <connection>/<model>` (and the evaluation judge `judge_m
 - `models.allowed` is required: agents reach models only through the gateway.
 - Every model is registered on the gateway, and the requested tokens per minute fit in its free capacity.
 - An **embedding model** is allowed the same way, but the project's own code calls it, with the project's Foundry identity:
-  `POST /models/<project>/deployments/<model>/embeddings`, with text as `input` (no token IDs). It can't be an agent's
+  `POST /models/<project>/deployments/<model>/embeddings`, with text as `input` (no token IDs, at most 10,000 characters per call). It can't be an agent's
   model or a judge.
 - **One Foundry project per repo project:** no two projects name the same `foundry.project`.
 - **Connection names are unique per agent Foundry account:** Foundry refuses a second connection with the same name

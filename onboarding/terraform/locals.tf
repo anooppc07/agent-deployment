@@ -173,7 +173,7 @@ locals {
           }
           responses = {
             "200" = { description = "Embeddings (Azure OpenAI format)" }
-            "400" = { description = "TEXT_INPUT_REQUIRED: input isn't text; OPERATION_NOT_SUPPORTED: not an embedding model" }
+            "400" = { description = "TEXT_INPUT_REQUIRED: input isn't text; TEXT_TOO_LONG: over 10,000 characters in one call; OPERATION_NOT_SUPPORTED: not an embedding model" }
             "401" = { description = "Caller is not this project's Foundry identity" }
             "404" = { description = "MODEL_NOT_ALLOWED: model not in the project's list" }
             "429" = { description = "Token limit or daily quota reached" }
