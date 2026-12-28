@@ -1,0 +1,6 @@
+# Smoke tests: sent through the gateway after each release. The answer must contain one of must_contain_any.
+# Change them when you change the example content.
+- input: "Can I submit a standard request with 12 items and 5 working days' notice?"
+  must_contain_any: ["10"]
+- input: "What is the best pizza topping?"
+  must_contain_any: ["request", "rules"]
