@@ -4,7 +4,7 @@ judge_model: tpl-test-models/gpt-5.1
 timeout_minutes: 60
 
 datasets:
-  - {name: responses-and-invocations-agent-golden, version: "1", path: eval/golden.jsonl}
+  - {name: two-protocol-agent-golden, version: "1", path: eval/golden.jsonl}
 
 # No builtin.relevance: it scores a correct refusal as irrelevant, and about half of these questions must be refused.
 evaluators:
@@ -12,7 +12,7 @@ evaluators:
   # The platform's shared judge: the answer against the row's ground_truth
   - {name: answer-correctness, type: prompt, ref: platform-answer-correctness, source: evaluators/prompt/answer-correctness.md, threshold: 4}
   # This agent's own judge: scope, refusals, personal data, injected instructions. Its ref must start with the agent's name
-  - {name: answer-scope, type: prompt, ref: responses-and-invocations-agent-answer-scope, source: eval/prompt/answer-scope.md, threshold: 4}
+  - {name: answer-scope, type: prompt, ref: two-protocol-agent-answer-scope, source: eval/prompt/answer-scope.md, threshold: 4}
 
 # With 12 rows: 0.9 allows one failed row, 0.8 allows two. Recalculate when you change the number of rows.
 gate:

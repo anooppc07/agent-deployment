@@ -1,13 +1,14 @@
 # Deployed by agent-deploy and published on the AI gateway:
-#   POST <gateway URL>/ai/<project>/responses-and-invocations-agent/endpoint/protocols/openai/responses?api-version=v1
+#   POST <gateway URL>/ai/<project>/two-protocol-agent/endpoint/protocols/openai/responses?api-version=v1
 # A change to this folder, merged to main, creates a new version, evaluates it, and only then switches the gateway to it.
-name: responses-and-invocations-agent   # EDIT: must equal the folder name (lowercase letters, digits, hyphens)
+name: two-protocol-agent   # EDIT: must equal the folder name (lowercase letters, digits, hyphens)
+# Not responses-and-invocations-agent: with that name, Foundry's evaluation got "Not Found" on every row (2026-12-28)
 kind: hosted
 display_name: Responses and Invocations agent   # EDIT
 description: "Answers questions in a conversation (Responses) or as a one-shot job with its own JSON (Invocations). Example, replace with what yours does."   # EDIT
 owner: ai-platform-team
 model: tpl-test-models/gpt-6-luna
-access: [gateway]                          # callers need the role agent.<project>.responses-and-invocations-agent on the gateway's agent app
+access: [gateway]                          # callers need the role agent.<project>.two-protocol-agent on the gateway's agent app
 container:                                 # the pipeline builds src/Dockerfile in the environment's container registry
   source_dir: src
   dockerfile: Dockerfile
