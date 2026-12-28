@@ -2282,7 +2282,7 @@ wheels = [
 ]
 
 [[package]]
-name = "responses-and-invocations-agent"
+name = "two-protocol-agent"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

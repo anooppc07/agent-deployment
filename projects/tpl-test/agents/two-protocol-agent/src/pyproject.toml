@@ -1,5 +1,5 @@
 [project]
-name = "responses-and-invocations-agent"
+name = "two-protocol-agent"
 version = "0.1.0"
 description = "A Microsoft Foundry hosted agent built with Microsoft Agent Framework."
 requires-python = ">=3.13"
