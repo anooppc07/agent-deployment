@@ -1,0 +1,32 @@
+# Deployed by agent-deploy and published on the AI gateway:
+#   POST <gateway URL>/ai/<project>/instruction-based-agent/openai/v1/responses
+# A change to this folder, merged to main, creates a new version, evaluates it, and only then switches the gateway to it.
+name: instruction-based-agent   # EDIT: must equal the folder name (lowercase letters, digits, hyphens)
+display_name: Instruction-based agent   # EDIT
+description: "Answers questions from an approved list of facts and refuses everything else. Example, replace with what yours does."   # EDIT
+owner: ai-platform-team
+model: tpl-test-models/gpt-6-luna
+instructions_file: instructions.md
+access: [gateway]                          # callers need the role agent.<project>.instruction-based-agent on the gateway's agent app
+
+gateway:                                   # EDIT: limits PER CALLER. Size them to the real load
+  rate_limit_per_minute: 20
+  quota_per_day: 300
+
+# Personal data in what callers SEND. redact: each finding becomes a tag such as [THMobile] before the agent sees it.
+# Not checked: the agent's answers, tool results and traces.
+pii:
+  mode: redact                             # off | detect | redact | block
+  on_unavailable: block                    # refuse the call if the check cannot run
+  regex:                                   # shared Thai patterns (templates/pii-patterns.yaml in agent-deployment)
+    patterns: [THBankAccount, THBankAccountKeyword, THMobile]
+  # Turn this on before real customer data. It needs the environment's Azure AI Language account (ask your platform team);
+  # without that account the release smoke test fails.
+  # language_service:
+  #   language: th                         # the language callers mostly write: th or en
+  #   min_confidence: 0.8
+  #   categories: [Email, PhoneNumber, THPopulationIdentificationCode, CreditCardNumber]
+
+docs_file: docs.md
+tests_file: tests.yaml
+evals_file: evals.yaml

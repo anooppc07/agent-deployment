@@ -7,7 +7,7 @@ They run in their own Microsoft Foundry project, **tpl-test**, and use platform 
 
 ### Calling an agent
 
-`POST /ai/tpl-test/{agent}/responses` with the user's question. The caller's own Microsoft Foundry role decides who may call
-(`access: [foundry]`): send a Foundry token (`Authorization: Bearer <token>` for `https://ai.azure.com/.default`), and the caller
-needs **Foundry Agent Consumer** on the `tpl-test` Foundry project. The sandbox has no gateway agent app, so there is no
-`agent.tpl-test.<agent>` role to grant.
+- **instruction-based-agent** (`access: [gateway]`): `POST /ai/tpl-test/instruction-based-agent/openai/v1/responses` with a token for
+  the gateway's agent app. The caller needs the role `agent.tpl-test.instruction-based-agent`.
+- **basic-prompt-agent** (`access: [foundry]`): `POST /ai/tpl-test/basic-prompt-agent/openai/v1/responses` with a Foundry token
+  (`https://ai.azure.com/.default`). The caller needs **Foundry Agent Consumer** on the `tpl-test` Foundry project.
