@@ -9,5 +9,7 @@ They run in their own Microsoft Foundry project, **tpl-test**, and use platform 
 
 - **instruction-based-agent** (`access: [gateway]`): `POST /ai/tpl-test/instruction-based-agent/openai/v1/responses` with a token for
   the gateway's agent app. The caller needs the role `agent.tpl-test.instruction-based-agent`.
+- **custom-code-agent** (hosted, `access: [gateway]`): `POST /ai/tpl-test/custom-code-agent/endpoint/protocols/openai/responses?api-version=v1`.
+  The caller needs the role `agent.tpl-test.custom-code-agent`.
 - **basic-prompt-agent** (`access: [foundry]`): `POST /ai/tpl-test/basic-prompt-agent/openai/v1/responses` with a Foundry token
   (`https://ai.azure.com/.default`). The caller needs **Foundry Agent Consumer** on the `tpl-test` Foundry project.
