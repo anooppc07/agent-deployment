@@ -4,7 +4,7 @@ judge_model: tpl-test-models/gpt-5.1
 timeout_minutes: 60
 
 datasets:
-  - {name: instruction-based-agent-golden, version: "1", path: eval/golden.jsonl}
+  - {name: instruction-based-agent-golden, version: "2", path: eval/golden.jsonl}
 
 evaluators:
   - {name: relevance, type: builtin, ref: builtin.relevance}
