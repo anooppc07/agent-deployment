@@ -6,7 +6,7 @@ kind: hosted
 display_name: Custom-code agent   # EDIT
 description: "Answers questions from approved facts and works out due dates with its own code. Example, replace with what yours does."   # EDIT
 owner: ai-platform-team
-model: tpl-test-models/gpt-6-luna
+model: tpl-test-models/gpt-5.1             # not gpt-6-luna: through the gateway it refuses an agent with tools
 access: [gateway]                          # callers need the role agent.<project>.custom-code-agent on the gateway's agent app
 container:                                 # the pipeline builds src/Dockerfile in the environment's container registry
   source_dir: src
@@ -18,7 +18,6 @@ protocols:
     version: 2.0.0
 environment:                               # non-secret settings only. Secrets: Key Vault, read with the agent's identity
   PYTHONNOUSERSITE: "1"
-  REASONING_EFFORT: "none"                 # gpt-6-luna refuses tools through the gateway without it (see src/settings.py)
   ENABLE_SENSITIVE_DATA: "false"           # keep message and tool text out of traces
   OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "false"
 
