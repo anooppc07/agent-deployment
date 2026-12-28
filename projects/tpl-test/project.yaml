@@ -24,13 +24,13 @@ models:
     # and on nano's 5,000 TPM share its second test got a 429 (tool-deploy run 51247554193, twice). The agents name their own model.
     - name: gpt-5.1                        # first: the tool test's model, and the evaluation judge
       tokens_per_minute: 20000
-      tokens_per_day: 400000
+      tokens_per_day: 1000000              # seven agents are scored more than once a day while the templates are tested
     - name: gpt-5.4-nano                   # the agent's model, as models-demo's agents use
       tokens_per_minute: 5000
       tokens_per_day: 200000
     - name: gpt-6-luna                     # instruction-based-agent: its 12 test questions run at once, too many tokens for nano's
       tokens_per_minute: 20000             # 5,000. No other project uses this model, so its whole 20,000 is free (2026-12-28)
-      tokens_per_day: 400000
+      tokens_per_day: 1000000
 
 tools:
   use:
