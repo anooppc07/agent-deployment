@@ -1,0 +1,13 @@
+# Release tests for the skill (not uploaded to Foundry). Run by skills-release; the scripts: part also runs offline in `ci`.
+tests:                     # behaviour: the model answers with the skill as the candidate toolbox serves it
+  - input: "Can I submit a standard request with 12 items and 5 working days' notice?"
+    must_contain_any: ["10"]
+  - input: "Is a priority request with 3 items and 2 working days' notice allowed?"
+    must_contain_any: ["yes", "allowed", "within"]
+scripts:                   # run offline on the pipeline runner, in a copy of the skill's files, without network
+  - run: python scripts/check_request.py --type standard --items 12 --notice 5
+    expect_contains: ['"allowed": false', '12 items is over the limit of 10']
+  - run: python scripts/check_request.py --type bulk --items 50 --notice 10
+    expect_contains: '"allowed": true'
+  - run: python scripts/check_request.py --type unknown --items 1 --notice 1
+    expect_exit: 2
