@@ -28,6 +28,9 @@ models:
     - name: gpt-5.4-nano                   # the agent's model, as models-demo's agents use
       tokens_per_minute: 5000
       tokens_per_day: 200000
+    - name: gpt-6-luna                     # instruction-based-agent: its 12 test questions run at once, too many tokens for nano's
+      tokens_per_minute: 20000             # 5,000. No other project uses this model, so its whole 20,000 is free (2026-12-28)
+      tokens_per_day: 400000
 
 tools:
   use:
