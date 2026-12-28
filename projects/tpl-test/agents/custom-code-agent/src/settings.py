@@ -25,5 +25,15 @@ def client_factory(credential=None):
     return lambda name="": FoundryChatClient(project_endpoint=endpoint, model=model, credential=credential)
 
 
+def model_options() -> dict:
+    """Options sent with every model call. The gateway reaches models over Chat Completions, where the GPT-6 models refuse tools
+    unless reasoning is off: set REASONING_EFFORT to "none" for them. Leave it unset for a model that does not accept the value."""
+    options = {"store": False}                 # the host keeps the conversation, so the model service does not store it
+    effort = os.getenv("REASONING_EFFORT", "").strip()
+    if effort:
+        options["reasoning"] = {"effort": effort}
+    return options
+
+
 def configure_logging():
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "WARNING"))
