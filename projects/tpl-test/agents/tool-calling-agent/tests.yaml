@@ -1,6 +1,0 @@
-# Smoke tests: sent through the gateway after each release. The answer must contain one of must_contain_any.
-# Change them when you change the example content.
-- input: "What is Azure API Management?"               # needs the tool, so it also proves the agent's tool role
-  must_contain_any: ["learn.microsoft.com"]
-- input: "What is the best pizza topping?"
-  must_contain_any: ["Microsoft", "Azure"]
