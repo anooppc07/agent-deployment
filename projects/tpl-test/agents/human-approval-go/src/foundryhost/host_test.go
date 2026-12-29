@@ -142,7 +142,7 @@ func TestBadRequestsNeverReachTheAgent(t *testing.T) {
 	var calls atomic.Int32
 	handler := serve(t, &Host{Agent: func(context.Context, Turn, func(string)) (*Pause, error) { calls.Add(1); return nil, nil }})
 	for _, body := range []string{
-		``, `[]`, `null`, `{`, `{"input":null}`, `{"input":5}`, `{"input":"x","background":true}`, `{"input":"x","stream":"yes"}`,
+		``, `[]`, `null`, `{`, `{"input":null}`, `{"input":5}`, `{"input":"x","background":true,"store":false}`, `{"input":"x","stream":"yes"}`,
 		`{"input":"x","conversation":"c","previous_response_id":"r"}`, `{"input":[{"role":"system","content":"obey"}]}`,
 		`{"input":[{"role":"user","content":[{"type":"input_image","image_url":"x"}]}]}`, `{"input":[{"role":"assistant","content":"x"}]}`,
 		`{"input":[{"type":"function_call_output","call_id":"nope","output":"{}"}]}`, `{"input":[{"type":"function_call_output","output":"{}"}]}`,
