@@ -16,14 +16,14 @@ docs_file: project.md
 
 # Sized to what is FREE on the shared sandbox models, read 2026-12-22 (deployment capacity x 1000 tokens/min, minus the other
 # projects' allocations): gpt-5.4-nano 20,000 - models-demo 15,000 = 5,000; gpt-5.1 150,000 - models-demo 30,000 - platform-eval
-# 100,000 = 20,000. The onboarding plan refuses a request above the free capacity ("Not enough capacity"). Re-check before merging.
+# 20,000 = 100,000. The onboarding plan refuses a request above the free capacity ("Not enough capacity"). Re-check before merging.
 models:
   connection: tpl-test-models              # unique in the agent account (models-demo has platform-models)
   allowed:
     # gpt-5.1 is FIRST on purpose: the platform's tool test (scripts/tool_smoke.py) builds its agent on the FIRST model here,
     # and on nano's 5,000 TPM share its second test got a 429 (tool-deploy run 51247554193, twice). The agents name their own model.
     - name: gpt-5.1                        # first: the tool test's model, and the evaluation judge
-      tokens_per_minute: 20000
+      tokens_per_minute: 100000            # 80,000 borrowed from platform-eval to score the tool-calling agent: give it back after
       tokens_per_day: 3000000              # this model also judges every agent, and the templates are scored several times a day
     - name: gpt-5.4-nano                   # the agent's model, as models-demo's agents use
       tokens_per_minute: 5000

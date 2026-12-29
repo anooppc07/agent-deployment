@@ -125,7 +125,7 @@ func (req *request) parseInput(raw json.RawMessage) error {
 			if json.Unmarshal(item.Output, &output) != nil {
 				return invalid("The output of a function_call_output must be a string.")
 			}
-			req.callID, req.turn.Answer = item.CallID, &Answer{Output: output}
+			req.callID, req.turn.Answer = item.CallID, &Answer{CallID: item.CallID, Output: output}
 		default:
 			return invalid("This agent accepts message and function_call_output items only.")
 		}

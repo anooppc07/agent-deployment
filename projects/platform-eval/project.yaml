@@ -27,5 +27,6 @@ models:
       tokens_per_minute: 30000             # with models-demo's 20000: the model's full 50000
       tokens_per_day: 600000
     - name: gpt-5.1                        # the judge (EVAL_JUDGE_MODEL): one run used ~97k judge tokens in 1-2 minutes
-      tokens_per_minute: 100000            # of the judge's 150000; 50000 left for projects' own evaluations (P5)
+      tokens_per_minute: 20000             # normally 100000 of the judge's 150000: 80000 is lent to tpl-test for a template test.
+                                           # Put it back before the next model evaluation
       tokens_per_day: 2000000
