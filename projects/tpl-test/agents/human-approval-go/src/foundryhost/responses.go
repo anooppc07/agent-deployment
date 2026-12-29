@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"runtime/debug"
 	"strings"
@@ -17,13 +18,14 @@ import (
 
 // responses serves the Responses protocol.
 type responses struct {
-	host  *Host
-	store *store
+	host    *Host
+	store   *store
+	records records
 }
 
 type request struct {
 	user, conversation, previous string
-	stream, keep                 bool
+	stream, keep, background     bool
 	model                        string
 	metadata                     json.RawMessage
 	turn                         Turn
@@ -65,12 +67,11 @@ func parse(r *http.Request, body map[string]json.RawMessage) (*request, error) {
 	user := cmp.Or(r.Header.Get(userHeader), "local") // Host.identified has refused a hosted request without a user
 	req := &request{user: user, metadata: body["metadata"]}
 	var errs [5]error
-	var background bool
 	var keep *bool
 	req.stream, errs[0] = field[bool](body, "stream")
 	req.previous, errs[1] = field[string](body, "previous_response_id")
 	req.model, errs[2] = field[string](body, "model")
-	background, errs[3] = field[bool](body, "background")
+	req.background, errs[3] = field[bool](body, "background")
 	keep, errs[4] = field[*bool](body, "store")
 	if err := errors.Join(errs[:]...); err != nil {
 		var first badRequest
@@ -78,8 +79,8 @@ func parse(r *http.Request, body map[string]json.RawMessage) (*request, error) {
 		return nil, first
 	}
 	req.keep = keep == nil || *keep
-	if background {
-		return nil, invalid("background is not supported.")
+	if req.background && !req.keep {
+		return nil, invalid("background needs store: true.")
 	}
 	if raw, ok := body["conversation"]; ok && string(raw) != "null" { // an id, or {"id": ...}
 		var object struct {
@@ -172,13 +173,15 @@ func (s *responses) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := parse(r, body)
 	var pause *openPause
+	unlock := func() {}
 	if err == nil {
 		if req.conversation != "" || req.previous != "" || req.callID != "" {
-			defer s.store.lock(req.user)() // one request at a time in a running conversation
+			unlock = s.store.lock(req.user) // one request at a time in a running conversation
 		}
 		pause, err = s.recall(req)
 	}
 	if err != nil {
+		unlock()
 		writeRequestError(w, err)
 		return
 	}
@@ -188,6 +191,11 @@ func (s *responses) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		id = newID("caresp", cmp.Or(req.previous, req.conversation))
 	}
 	out := newReply(id, req, s.host.SessionID)
+	if req.background {
+		s.background(w, r, req, out, pause, unlock)
+		return
+	}
+	defer unlock()
 	begin := func() (stop func()) {
 		out.events = NewEvents(w)
 		out.start()
@@ -212,16 +220,82 @@ func (s *responses) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer begin()()
 	}
 	out.say(held.String())
-	if err == nil {
-		err = s.remember(req, out, question, pause)
-	}
-	if err != nil {
-		slog.Error("turn failed", "response", id, "error", err)
-	}
-	final := out.finish(err)
+	final := s.finish(req, out, question, pause, err)
 	if !req.stream {
 		WriteJSON(w, http.StatusOK, final)
 	}
+}
+
+// finish stores the turn and ends the reply.
+func (s *responses) finish(req *request, out *reply, question *Pause, answered *openPause, err error) object {
+	if err == nil {
+		err = s.remember(req, out, question, answered)
+	}
+	if err != nil {
+		slog.Error("turn failed", "response", out.id, "error", err)
+	}
+	return out.finish(err)
+}
+
+// background answers at once and lets the turn go on without the caller, who reads the result with GET /responses/{id}. With stream: true
+// the caller can also follow it live.
+func (s *responses) background(w http.ResponseWriter, r *http.Request, req *request, out *reply, pause *openPause, unlock func()) {
+	if err := s.records.create(r.Context(), req.user, out.response, []object{req.inputItem(out.id)}); err != nil {
+		unlock()
+		slog.Error("background response not created", "response", out.id, "error", err)
+		WriteError(w, http.StatusInternalServerError, "server_error", "The background response could not be created.")
+		return
+	}
+	turn := func() {
+		defer unlock()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), backgroundLimit)
+		defer cancel()
+		question, err := s.run(ctx, req, out.say)
+		final := s.finish(req, out, question, pause, err)
+		save, cancelSave := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
+		defer cancelSave()
+		if err := s.records.update(save, req.user, final); err != nil {
+			slog.Error("background response not saved", "response", out.id, "error", err)
+		}
+	}
+	s.host.running.Add(1)
+	if req.stream {
+		defer s.host.running.Done()
+		out.events = NewEvents(w)
+		out.start()
+		defer out.keepAlive(15 * time.Second)()
+		turn()
+		return
+	}
+	accepted := maps.Clone(out.response) // the turn changes the original
+	go func() {
+		defer s.host.running.Done()
+		turn()
+	}()
+	WriteJSON(w, http.StatusOK, accepted)
+}
+
+// read serves GET /responses/{id} for a background response.
+func (s *responses) read(w http.ResponseWriter, r *http.Request) {
+	response, found, err := s.records.load(r.Context(), cmp.Or(r.Header.Get(userHeader), "local"), r.PathValue("id"))
+	switch {
+	case err != nil:
+		slog.Error("background response not read", "error", err)
+		WriteError(w, http.StatusInternalServerError, "server_error", "The response could not be read.")
+	case !found:
+		WriteError(w, http.StatusNotFound, "response_not_found", "No background response with this id.")
+	default:
+		WriteJSON(w, http.StatusOK, response)
+	}
+}
+
+// inputItem is what the caller sent, as Foundry stores it with a background response.
+func (req *request) inputItem(responseID string) object {
+	if req.turn.Answer != nil {
+		return object{"id": newID("fco", responseID), "type": "function_call_output", "call_id": req.callID, "output": req.turn.Answer.Output, "status": "completed"}
+	}
+	return object{"id": newID("msg", responseID), "type": "message", "role": "user", "status": "completed",
+		"content": []object{{"type": "input_text", "text": req.turn.Text}}}
 }
 
 func writeRequestError(w http.ResponseWriter, err error) {

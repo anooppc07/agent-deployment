@@ -1,8 +1,8 @@
 // Package foundryhost runs a Go agent as a Microsoft Foundry hosted agent.
 //
 // Agent Framework for Go has no Foundry host of its own yet, so this package implements the container contract: it listens on port
-// 8088, answers GET /readiness, serves the Responses protocol on POST /responses (JSON or server-sent events), and optionally a second
-// protocol on POST /invocations. It keeps each conversation in files under $HOME, which Foundry persists per session.
+// 8088, answers GET /readiness, serves the Responses protocol on POST /responses (JSON, server-sent events or background) and
+// GET /responses/{id}, and optionally a second protocol on POST /invocations. It keeps each conversation in files under $HOME, which Foundry persists per session.
 package foundryhost
 
 import (
@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -73,6 +74,8 @@ type Host struct {
 	StateDir    string       // default: $HOME/.agent-state
 	Hosted      bool         // true in Foundry: a request without a user identity is refused
 	SessionID   string       // set by Foundry
+
+	running sync.WaitGroup // background turns
 }
 
 // FromEnvironment fills the settings that Foundry gives the container.
@@ -106,7 +109,13 @@ func (h *Host) Handler() (http.Handler, error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readiness", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.Handle("POST /responses", h.identified(&responses{host: h, store: store}))
+	records, err := h.newRecords(store)
+	if err != nil {
+		return nil, err
+	}
+	protocol := &responses{host: h, store: store, records: records}
+	mux.Handle("POST /responses", h.identified(protocol))
+	mux.Handle("GET /responses/{id}", h.identified(http.HandlerFunc(protocol.read)))
 	if h.Invocations != nil {
 		mux.Handle("POST /invocations", h.identified(h.Invocations))
 	}
@@ -156,7 +165,15 @@ func (h *Host) Run() error {
 	case <-ctx.Done():
 		grace, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		return server.Shutdown(grace)
+		err := server.Shutdown(grace)
+		done := make(chan struct{})
+		go func() { h.running.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-grace.Done():
+			slog.Warn("stopped with background turns still running")
+		}
+		return err
 	}
 }
 

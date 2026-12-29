@@ -1,8 +1,11 @@
 package foundryhost
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -25,9 +28,12 @@ type reply struct {
 
 func newReply(id string, req *request, session string) *reply {
 	response := object{
-		"id": id, "object": "response", "created_at": time.Now().Unix(), "status": "in_progress", "model": req.model, "output": []object{},
+		"id": id, "response_id": id, "agent_reference": agentReference(), "object": "response", "created_at": time.Now().Unix(), "status": "in_progress", "model": req.model, "output": []object{},
 		"error": nil, "incomplete_details": nil, "instructions": nil, "metadata": object{}, "parallel_tool_calls": false, "tools": []object{},
 		"tool_choice": "auto", "temperature": nil, "top_p": nil, "previous_response_id": nil, "store": req.keep,
+	}
+	if req.background {
+		response["background"] = true
 	}
 	if req.metadata != nil {
 		response["metadata"] = req.metadata
@@ -42,6 +48,15 @@ func newReply(id string, req *request, session string) *reply {
 		response["agent_session_id"] = session
 	}
 	return &reply{id: id, response: response}
+}
+
+// agentReference names the agent and its version, as Foundry gives them to the container.
+func agentReference() object {
+	reference := object{"type": "agent_reference", "name": cmp.Or(os.Getenv("FOUNDRY_AGENT_NAME"), "local")}
+	if version := os.Getenv("FOUNDRY_AGENT_VERSION"); version != "" {
+		reference["version"] = version
+	}
+	return reference
 }
 
 func (o *reply) send(name string, data object) {
@@ -87,7 +102,7 @@ func (o *reply) item(status string) object {
 	if status == "completed" {
 		content = append(content, o.part())
 	}
-	return object{"id": o.message, "type": "message", "role": "assistant", "status": status, "content": content}
+	return object{"id": o.message, "response_id": o.id, "type": "message", "role": "assistant", "status": status, "content": content}
 }
 
 func (o *reply) part() object {
@@ -126,11 +141,11 @@ func (o *reply) ask(callID string, request any) error {
 	}
 	o.closeMessage()
 	index := len(o.output)
-	item := object{"id": newID("fc", o.id), "type": "function_call", "name": "request_info", "call_id": callID, "arguments": "", "status": "in_progress"}
+	item := object{"id": newID("fc", o.id), "type": "function_call", "name": "request_info", "response_id": o.id, "call_id": callID, "arguments": "", "status": "in_progress"}
 	o.send("response.output_item.added", object{"output_index": index, "item": item})
 	o.send("response.function_call_arguments.delta", object{"item_id": item["id"], "output_index": index, "delta": string(arguments)})
 	o.send("response.function_call_arguments.done", object{"item_id": item["id"], "output_index": index, "name": "request_info", "arguments": string(arguments)})
-	done := object{"id": item["id"], "type": "function_call", "name": "request_info", "call_id": callID, "arguments": string(arguments), "status": "completed"}
+	done := object{"id": item["id"], "type": "function_call", "name": "request_info", "response_id": o.id, "call_id": callID, "arguments": string(arguments), "status": "completed"}
 	o.output = append(o.output, done)
 	o.send("response.output_item.done", object{"output_index": index, "item": done})
 	return nil
@@ -141,6 +156,10 @@ func (o *reply) finish(err error) object {
 	if err != nil {
 		o.response["status"], o.response["output"] = "failed", []object{}
 		o.response["error"] = object{"code": "server_error", "message": ModelFailed}
+		var bad BadAnswerError
+		if errors.As(err, &bad) { // only in the background: otherwise the caller got a 400
+			o.response["error"] = object{"code": "invalid_answer", "message": bad.Error()}
+		}
 		o.send("response.failed", object{"response": o.response})
 		return o.response
 	}

@@ -12,4 +12,4 @@ description: Checks whether a service request is within the request rules (type,
    and what to change if it is not allowed.
 4. If the type, the item count or the notice period is missing, ask for it. Do not assume a value.
 
-Never submit or approve a request: say only whether it is within the rules.
+Never submit, change or approve a request: say only whether it is within the rules.
