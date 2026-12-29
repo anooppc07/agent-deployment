@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/microsoft/agent-framework-go/agent"
 	"github.com/microsoft/agent-framework-go/message"
@@ -41,6 +43,11 @@ type decision struct {
 	Feedback string `json:"feedback"`
 }
 
+// logDecision writes one line per decision. Never the task, the draft or the feedback. It cannot say who decided: see the README.
+func logDecision(callID, action, outcome string, round int) {
+	slog.Info("review decision", "at", time.Now().UTC().Format(time.RFC3339), "call_id", callID, "action", action, "outcome", outcome, "round", round)
+}
+
 // build: draft -> pause for review -> approve | revise | reject.
 func build(newAgent foundryhost.NewAgent) foundryhost.Handler {
 	drafter := newAgent("drafter", instructions)
@@ -56,18 +63,23 @@ func build(newAgent foundryhost.NewAgent) foundryhost.Handler {
 		if json.Unmarshal([]byte(turn.Answer.Output), &answer) != nil {
 			return nil, foundryhost.BadAnswerError(`output must be JSON such as {"action": "approve"}.`)
 		}
+		callID, round := turn.Answer.CallID, len(current.Past)+1
 		switch answer.Action {
 		case "approve":
+			logDecision(callID, answer.Action, "approved", round)
 			say(current.Draft)
 			return nil, nil
 		case "reject":
+			logDecision(callID, answer.Action, "rejected", round)
 			say(rejected)
 			return nil, nil
 		case "revise":
 			if strings.TrimSpace(answer.Feedback) == "" || len(current.Past) >= maxRevisions {
+				logDecision(callID, answer.Action, "rejected", round)
 				say(rejected)
 				return nil, nil
 			}
+			logDecision(callID, answer.Action, "revision_requested", round)
 			current.Past = append(current.Past, revise{current.Draft, answer.Feedback})
 			return draft(ctx, drafter, current, say)
 		}

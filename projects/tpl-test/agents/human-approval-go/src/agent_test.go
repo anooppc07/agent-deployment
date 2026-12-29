@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,6 +98,45 @@ func TestTheSixthRevisionIsARejection(t *testing.T) {
 	callID, _ := pending(t, reply)
 	if got := c.ask(decide(callID, `{"action":"revise","feedback":"again"}`)).text(); got != rejected {
 		t.Error(got)
+	}
+}
+
+func TestEachDecisionIsLoggedWithoutText(t *testing.T) {
+	var log bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	c := newCaller(t, &foundryhost.Host{Agent: build(numbered().NewAgent)})
+
+	first, _ := pending(t, c.ask(task))
+	c.post("/responses", decide(first, `{"action":"publish"}`)) // refused: not a decision
+	second, _ := pending(t, c.ask(decide(first, `{"action":"revise","feedback":"secret feedback"}`)))
+	c.ask(decide(second, `{"action":"approve"}`))
+	c.post("/responses", decide(second, `{"action":"approve"}`)) // used already
+	third, _ := pending(t, c.ask(task))
+	c.ask(decide(third, `{"action":"reject"}`))
+	fourth, _ := pending(t, c.ask(task))
+	c.ask(decide(fourth, `{"action":"revise","feedback":" "}`))
+
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	want := []string{
+		"call_id=" + first + " action=revise outcome=revision_requested round=1",
+		"call_id=" + second + " action=approve outcome=approved round=2",
+		"call_id=" + third + " action=reject outcome=rejected round=1",
+		"call_id=" + fourth + " action=revise outcome=rejected round=1",
+	}
+	if len(lines) != len(want) {
+		t.Fatal(log.String())
+	}
+	for i := range want {
+		if !strings.Contains(lines[i], "review decision") || !strings.Contains(lines[i], " at=") || !strings.HasSuffix(lines[i], want[i]) {
+			t.Error(lines[i])
+		}
+	}
+	for _, text := range []string{"DRAFT", "secret", "notice"} {
+		if strings.Contains(log.String(), text) {
+			t.Error("the log holds text:", text)
+		}
 	}
 }
 

@@ -23,7 +23,12 @@ async def parse_response(request):
     """
     items = await request.get_input_items()
     if any(isinstance(i, dict) and i.get("type") in REPLY_ITEM_TYPES for i in items):
-        return WorkflowTurn(responses=await request.get_workflow_responses())
+        replies = await request.get_workflow_responses()
+        # Only one review can be pending, so there is one reply. Always overwrite: the caller could have sent this field too.
+        call_id = next(i.get("call_id", "") for i in items if isinstance(i, dict) and i.get("type") in REPLY_ITEM_TYPES)
+        for decision in replies.values():
+            decision.call_id = call_id
+        return WorkflowTurn(responses=replies)
     text = (await request.get_input_text() or "").strip()
     return WorkflowTurn(input=Job(task=text))
 

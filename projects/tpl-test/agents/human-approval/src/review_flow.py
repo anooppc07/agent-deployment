@@ -15,7 +15,9 @@ What the caller receives, and why:
   the caller cannot tell from an outage.
 """
 
+import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -26,6 +28,9 @@ MAX_REVISIONS = 5  # a reviewer cannot loop the model forever; the 6th "revise" 
 WORKFLOW_NAME = "human-in-the-loop-v1"
 REJECTED = "REJECTED: no draft was published."
 REJECTED_BLANK = "REJECTED: the task is empty."
+
+audit_log = logging.getLogger("agent.decisions")
+audit_log.setLevel(logging.INFO)  # decisions are always logged, also when LOG_LEVEL is WARNING or ERROR
 
 DRAFT_INSTRUCTIONS = (Path(__file__).parent / "instructions.md").read_text(encoding="utf-8")
 
@@ -44,6 +49,7 @@ class Decision:
 
     action: Literal["approve", "revise", "reject"]
     feedback: str = ""
+    call_id: str = ""  # for the decision log; main.py sets it, whatever the caller sent
 
 
 @dataclass
@@ -51,6 +57,12 @@ class Job:
     task: str
     history: list[dict] = field(default_factory=list)  # [{"draft": ..., "feedback": ...}] for each rejected draft
     draft: str = ""
+
+
+def log_decision(call_id: str, action: str, outcome: str, round_: int) -> None:
+    """One line per decision. Never the task, the draft or the feedback. It cannot say who decided: see the README."""
+    audit_log.info("review decision at=%s call_id=%s action=%s outcome=%s round=%d",
+                   datetime.now(timezone.utc).isoformat(timespec="seconds"), call_id, action, outcome, round_)
 
 
 class Drafter(Executor):
@@ -88,13 +100,17 @@ class Reviewer(Executor):
         job = self._job
         if job is None:
             raise RuntimeError("review answered but no job is pending; checkpoint was not restored")
+        round_ = len(job.history) + 1
         if decision.action == "approve":
+            log_decision(decision.call_id, decision.action, "approved", round_)
             await ctx.yield_output(job.draft)
         elif decision.action == "revise" and decision.feedback.strip() and len(job.history) < MAX_REVISIONS:
+            log_decision(decision.call_id, decision.action, "revision_requested", round_)
             job.history.append({"draft": job.draft, "feedback": decision.feedback})
             await ctx.send_message(job)
         else:
             # reject, an empty revise, or too many revisions: stop without publishing anything
+            log_decision(decision.call_id, decision.action, "rejected", round_)
             await ctx.yield_output(REJECTED)
 
     # The host checkpoints at every pause, so state must survive a process restart.

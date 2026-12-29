@@ -55,6 +55,7 @@ type Pause struct {
 
 // Answer is the caller's reply to a Pause.
 type Answer struct {
+	CallID string          // the call_id of the Pause it answers
 	Output string          // the caller's JSON
 	State  json.RawMessage // the State of the Pause it answers
 }
