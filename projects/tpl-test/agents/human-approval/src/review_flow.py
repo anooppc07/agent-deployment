@@ -23,6 +23,7 @@ from typing import Literal
 
 from agent_framework import (Agent, Executor, Message, WorkflowBuilder, WorkflowContext, handler,
                              response_handler)
+from opentelemetry import trace
 
 MAX_REVISIONS = 5  # a reviewer cannot loop the model forever; the 6th "revise" is turned into a rejection
 WORKFLOW_NAME = "human-in-the-loop-v1"
@@ -61,8 +62,9 @@ class Job:
 
 def log_decision(call_id: str, action: str, outcome: str, round_: int) -> None:
     """One line per decision. Never the task, the draft or the feedback. It cannot say who decided: see the README."""
-    audit_log.info("review decision at=%s call_id=%s action=%s outcome=%s round=%d",
-                   datetime.now(timezone.utc).isoformat(timespec="seconds"), call_id, action, outcome, round_)
+    trace_id = trace.format_trace_id(trace.get_current_span().get_span_context().trace_id)
+    audit_log.info("review decision at=%s call_id=%s action=%s outcome=%s round=%d trace_id=%s",
+                   datetime.now(timezone.utc).isoformat(timespec="seconds"), call_id, action, outcome, round_, trace_id)
 
 
 class Drafter(Executor):
