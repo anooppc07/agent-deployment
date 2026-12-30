@@ -17,6 +17,8 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/microsoft/agent-framework-go/tool"
 	"github.com/microsoft/agent-framework-go/tool/functool"
+
+	"agent/foundryhost"
 )
 
 // callableAgent is one entry of CALLABLE_AGENTS: <project>/<agent> for a prompt agent, <project>/<agent>:hosted for a hosted agent.
@@ -128,6 +130,7 @@ func (g *gateway) ask(ctx context.Context, in askInput) string {
 	}
 	request.Header.Set("Authorization", "Bearer "+token.Token)
 	request.Header.Set("Content-Type", "application/json")
+	foundryhost.ForwardTrace(ctx, request.Header) // the other agent's run continues this trace
 	response, err := http.DefaultClient.Do(request)
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Sprintf("The call to %s timed out after %s.", target.name, g.timeout)

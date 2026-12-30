@@ -5,6 +5,7 @@ ID. The hosting package adds the agent's name, version and ID. Add both classes 
 """
 import json
 import logging
+import os
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -25,11 +26,12 @@ log.setLevel(logging.INFO)  # LOG_LEVEL must not turn the record off
 class RunRecord(AgentMiddleware):
     """Put it FIRST in `middleware`, so that it also sees a run that another middleware stops."""
 
-    def __init__(self, instructions: str, model: str):
-        self._fixed = {"instructions_version": sha256(instructions.encode()).hexdigest()[:12], "model": model}
+    def __init__(self, instructions: str):
+        self._fixed = {"instructions_version": sha256(instructions.encode()).hexdigest()[:12],
+                       "model": os.getenv("AZURE_AI_MODEL_DEPLOYMENT_NAME", "")}
 
     async def process(self, context: AgentContext, call_next: Callable[[], Awaitable[None]]) -> None:
-        run = _Run(self._fixed)
+        run = _Run({"step": getattr(context.agent, "name", None) or "", **self._fixed})
         try:
             with run.as_current():
                 await call_next()
@@ -45,6 +47,8 @@ class RunRecord(AgentMiddleware):
             return
 
         def watch(update):
+            if update.contents:     # a last update that still says "running" means that the answer was cut off
+                run.cut_off = getattr(update, "continuation_token", None) is not None
             run.see([update])
             return update
 
@@ -73,9 +77,10 @@ class _Run:
         self._fixed, self._started, self._written = fixed, time.monotonic(), False
         self._names: dict[str, str] = {}        # call ID -> tool
         self._outcomes: dict[str, str] = {}     # call ID -> ok or error
-        self.finished, self.usage = False, None
-        # The hosting package puts the IDs of the request in the context. The response ID is the run ID.
-        self._run_id = str(baggage.get_baggage("azure.ai.agentserver.response_id") or "")
+        self.finished, self.cut_off, self.usage = False, False, None
+        # The hosting package puts the IDs of the request in the context. The run ID is the ID of the response or the invocation.
+        self._run_id = str(baggage.get_baggage("azure.ai.agentserver.response_id")
+                           or baggage.get_baggage("azure.ai.agentserver.invocation_id") or "")
         self._conversation_id = str(baggage.get_baggage("azure.ai.agentserver.conversation_id") or "")
         # The span that holds all others of this run. It continues the caller's trace if the call brought one.
         self._span = trace.get_tracer("agent.records").start_span(EVENT, attributes={"run_id": self._run_id})
@@ -93,7 +98,8 @@ class _Run:
                 self._outcomes[content.call_id] = "error" if content.exception else "ok"
 
     def end_of_stream(self) -> None:
-        self.end("completed" if self.finished else "failed", None if self.finished else sys.exception())
+        completed = self.finished and not self.cut_off
+        self.end("completed" if completed else "failed", None if self.finished else sys.exception())
 
     def end(self, outcome: str, error: BaseException | None = None) -> None:
         if self._written:

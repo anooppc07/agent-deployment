@@ -24,6 +24,7 @@ from agent_framework import (
     AgentResponseUpdate,
     Content,
     Message,
+    MiddlewareTermination,
     ResponseStream,
 )
 
@@ -64,5 +65,5 @@ class BlankInputMiddleware(AgentMiddleware):
         if is_blank_user_turn(context.messages):
             name = getattr(context.agent, "name", None)
             context.result = _stream(name) if context.stream else AgentResponse(messages=[_reply(name)])
-            return  # the model is not called
+            raise MiddlewareTermination()  # the model is not called
         await call_next()

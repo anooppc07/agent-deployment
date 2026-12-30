@@ -10,6 +10,8 @@ import urllib.request
 from collections.abc import Sequence
 from typing import Annotated
 
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
 log = logging.getLogger(__name__)
 
 HOSTED_SUFFIX = ":hosted"
@@ -73,9 +75,11 @@ def make_ask_agent(credential, gateway_url: str, agents_scope: str, callable_age
         except Exception as e:   # e.g. AADSTS501051: the identity holds no role on the agent app yet
             log.warning("token request failed: %s", e)
             return f"Could not get a token for the AI gateway's agent app (no role granted to this agent's identity?): {e}"[:600]
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        TraceContextTextMapPropagator().inject(headers)     # the other agent's run continues this trace
         request = urllib.request.Request(
             gateway_url.rstrip("/") + path, method="POST", data=json.dumps({"input": question}).encode(),
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+            headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as r:
                 raw = r.read(max_chars * 8 + 65536)         # bounded read: a huge body never fills memory

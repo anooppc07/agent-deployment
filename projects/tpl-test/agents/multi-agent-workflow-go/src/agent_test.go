@@ -8,6 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	"agent/fakemodel"
 	"agent/foundryhost"
 )
@@ -96,4 +100,30 @@ func (r response) text() string {
 		}
 	}
 	return ""
+}
+
+func TestBothAgentsLeaveARecordWithTheSameRunID(t *testing.T) {
+	recorder, before := tracetest.NewSpanRecorder(), otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+	defer otel.SetTracerProvider(before)
+	models := &fakemodel.Models{Reply: func(fakemodel.Call) (string, error) { return "fine", nil }}
+	response := newCaller(t, &foundryhost.Host{Agent: build(models.NewAgent)}).ask(`{"input":"one"}`)
+	var steps []string
+	traces := map[string]bool{}
+	for _, span := range recorder.Ended() {
+		if span.Name() != "agent.run" {
+			continue
+		}
+		fields := map[string]string{}
+		for _, a := range span.Attributes() {
+			fields[string(a.Key)] = a.Value.Emit()
+		}
+		steps, traces[fields["trace_id"]] = append(steps, fields["step"]+" "+fields["outcome"]), true
+		if fields["run_id"] != response.ID {
+			t.Error(fields)
+		}
+	}
+	if got := strings.Join(steps, ", "); got != "drafter completed, reviewer completed" || len(traces) != 1 {
+		t.Error(got, traces)
+	}
 }

@@ -2,7 +2,6 @@
 
 build_server(client) holds all the behaviour and touches no Azure, so the tests and local/run_local.py can give it a fake model.
 """
-import os
 from pathlib import Path
 
 from agent_framework_foundry_hosting import ResponsesHostServer
@@ -21,7 +20,7 @@ def build_server(client) -> ResponsesHostServer:
         instructions=INSTRUCTIONS,
         tools=[request_due_date],
         # RunRecord comes first: it must also see the runs that a guard stops.
-        middleware=[RunRecord(INSTRUCTIONS, os.getenv("AZURE_AI_MODEL_DEPLOYMENT_NAME", "")), RejectBlankInput(), TraceToGateway()],
+        middleware=[RunRecord(INSTRUCTIONS), RejectBlankInput(), TraceToGateway()],
         default_options={"store": False},      # the host keeps the conversation, so the model service does not store it
     )
     return ResponsesHostServer(agent)

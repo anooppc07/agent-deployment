@@ -12,6 +12,7 @@ from pathlib import Path
 from agent_framework_foundry_hosting import ResponsesHostServer, WorkflowTurn
 
 from orchestration_flow import StreamAgent, build_group_chat, build_sequential
+from run_record import RunRecord, TraceToGateway
 from settings import client_factory, configure_logging
 
 INSTRUCTIONS = (Path(__file__).parent / "instructions.md").read_text(encoding="utf-8")
@@ -43,7 +44,9 @@ def make_workflow(client_for, pattern: str):
     def build(request):
         def agent(name: str, role: str) -> StreamAgent:
             # Both agents get the same rules and facts, so the reviewer can check the draft and refuse on its own.
-            return StreamAgent(client=client_for(name), name=name, instructions=f"{INSTRUCTIONS}\nYour role\n{role}")
+            instructions = f"{INSTRUCTIONS}\nYour role\n{role}"
+            return StreamAgent(client=client_for(name), name=name, instructions=instructions,
+                               middleware=[RunRecord(instructions), TraceToGateway()])
 
         if pattern == "group-chat":
             # In a group chat every agent sees the whole conversation. Give each a different job, or they repeat each other.

@@ -6,6 +6,7 @@
 package foundryhost
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,10 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -29,9 +34,10 @@ const (
 	// ModelFailed is all a caller learns about a failure. The cause is in the agent's log.
 	ModelFailed = "The model call failed. See the agent's logs."
 
-	callIDHeader = "x-agent-foundry-call-id"
-	userHeader   = "x-agent-user-id"
-	maxBody      = 4 << 20
+	callIDHeader     = "x-agent-foundry-call-id"
+	userHeader       = "x-agent-user-id"
+	invocationHeader = "x-agent-invocation-id"
+	maxBody          = 4 << 20
 )
 
 // Message is one earlier message of the conversation.
@@ -55,6 +61,7 @@ type Pause struct {
 
 // Answer is the caller's reply to a Pause.
 type Answer struct {
+	CallID string          // the call_id of the Pause it answers
 	Output string          // the caller's JSON
 	State  json.RawMessage // the State of the Pause it answers
 }
@@ -117,7 +124,7 @@ func (h *Host) Handler() (http.Handler, error) {
 	mux.Handle("POST /responses", h.identified(protocol))
 	mux.Handle("GET /responses/{id}", h.identified(http.HandlerFunc(protocol.read)))
 	if h.Invocations != nil {
-		mux.Handle("POST /invocations", h.identified(h.Invocations))
+		mux.Handle("POST /invocations", h.identified(named(h.Invocations)))
 	}
 	return mux, nil
 }
@@ -139,13 +146,32 @@ func (h *Host) identified(next http.Handler) http.Handler {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callIDKey{}, r.Header.Get(callIDHeader))))
+		ctx := traceContext.Extract(r.Context(), propagation.HeaderCarrier(r.Header)) // the run continues the caller's trace
+		if r.Method == http.MethodPost {
+			var span trace.Span
+			ctx, span = otel.Tracer("agent.records").Start(ctx, r.Method+" "+r.URL.Path, trace.WithSpanKind(trace.SpanKindServer))
+			defer span.End()
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, callIDKey{}, r.Header.Get(callIDHeader))))
+	})
+}
+
+// named gives an invocation its ID. The caller receives it in a header.
+func named(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := cmp.Or(r.Header.Get(invocationHeader), newID("inv", ""))
+		w.Header().Set(invocationHeader, id)
+		next.ServeHTTP(w, r.WithContext(withRunIDs(r.Context(), id, "")))
 	})
 }
 
 // Run serves the agent until the platform stops the container, then lets running requests finish.
 func (h *Host) Run() error {
 	handler, err := h.Handler()
+	if err != nil {
+		return err
+	}
+	stopTraces, err := startTraces()
 	if err != nil {
 		return err
 	}
@@ -173,7 +199,9 @@ func (h *Host) Run() error {
 		case <-grace.Done():
 			slog.Warn("stopped with background turns still running")
 		}
-		return err
+		last, cancelLast := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancelLast()
+		return errors.Join(err, stopTraces(last))
 	}
 }
 
