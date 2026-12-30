@@ -25,6 +25,8 @@ from agent_framework import (Agent, Executor, Message, WorkflowBuilder, Workflow
                              response_handler)
 from opentelemetry import trace
 
+from run_record import RunRecord, TraceToGateway
+
 MAX_REVISIONS = 5  # a reviewer cannot loop the model forever; the 6th "revise" is turned into a rejection
 WORKFLOW_NAME = "human-in-the-loop-v1"
 REJECTED = "REJECTED: no draft was published."
@@ -129,7 +131,8 @@ def make_workflow(client):
     """The factory the host calls for every request: a FRESH workflow each time (workflows are not shared across requests),
     with the same executor ids each time, so a pause can be resumed by a later request."""
     def build(request):
-        drafter = Drafter(Agent(client=client, instructions=DRAFT_INSTRUCTIONS, name="drafter"))
+        drafter = Drafter(Agent(client=client, instructions=DRAFT_INSTRUCTIONS, name="drafter",
+                                middleware=[RunRecord(DRAFT_INSTRUCTIONS), TraceToGateway()]))
         reviewer = Reviewer()
         return (
             WorkflowBuilder(name=WORKFLOW_NAME, start_executor=drafter, output_from=[drafter, reviewer])

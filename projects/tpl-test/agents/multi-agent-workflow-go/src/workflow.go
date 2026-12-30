@@ -29,7 +29,8 @@ func build(newAgent foundryhost.NewAgent) foundryhost.Handler {
 		if err != nil {
 			return nil, err
 		}
-		run, err := inproc.Default.RunStreaming(ctx, flow, turn.Messages())
+		// Lockstep keeps the request's context: its run ID, its trace and its cancellation reach both agents.
+		run, err := inproc.Lockstep.RunStreaming(ctx, flow, turn.Messages())
 		if err != nil {
 			return nil, err
 		}

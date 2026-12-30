@@ -9,6 +9,8 @@ import (
 	"github.com/microsoft/agent-framework-go/agent"
 	"github.com/microsoft/agent-framework-go/message"
 	"github.com/microsoft/agent-framework-go/tool"
+
+	"agent/foundryhost"
 )
 
 // Call is one call that a fake model received.
@@ -33,7 +35,7 @@ func (m *Models) Calls() []Call {
 }
 
 // NewAgent has the type foundryhost.NewAgent.
-func (m *Models) NewAgent(name, _ string, _ ...tool.Tool) *agent.Agent {
+func (m *Models) NewAgent(name, instructions string, tools ...tool.Tool) *agent.Agent {
 	run := func(_ context.Context, messages []*message.Message, _ ...agent.Option) iter.Seq2[*agent.ResponseUpdate, error] {
 		return func(yield func(*agent.ResponseUpdate, error) bool) {
 			call := Call{Agent: name}
@@ -57,5 +59,5 @@ func (m *Models) NewAgent(name, _ string, _ ...tool.Tool) *agent.Agent {
 			yield(&agent.ResponseUpdate{Role: message.RoleAssistant, AuthorName: name, Contents: message.Contents{&message.TextContent{Text: reply}}}, nil)
 		}
 	}
-	return agent.New(agent.ProviderConfig{ProviderName: "fake", Run: run}, agent.Config{Name: name})
+	return agent.New(agent.ProviderConfig{ProviderName: "fake", Run: run}, agent.Config{Name: name, Tools: tools, Middlewares: foundryhost.Observe(instructions)})
 }

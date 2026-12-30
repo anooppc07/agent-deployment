@@ -29,11 +29,12 @@ func Models(credential azcore.TokenCredential) (NewAgent, error) {
 	}
 	return func(name, instructions string, tools ...tool.Tool) *agent.Agent {
 		return foundryprovider.NewAgent(endpoint, credential, foundryprovider.ModelDeployment(model), foundryprovider.AgentConfig{
-			Config:             agent.Config{Name: name, Tools: tools},
+			Config:             agent.Config{Name: name, Tools: tools, Middlewares: Observe(instructions)},
 			Instructions:       instructions,
 			DisableStoreOutput: true, // the host keeps the conversation, so the model service does not store it
 			OpenAIOptions: []option.RequestOption{option.WithMiddleware(func(r *http.Request, next option.MiddlewareNext) (*http.Response, error) {
 				ForwardCallID(r.Context(), r.Header)
+				ForwardTrace(r.Context(), r.Header)
 				return next(r)
 			})},
 		})

@@ -13,6 +13,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/microsoft/agent-framework-go/tool"
+	"go.opentelemetry.io/otel/propagation"
 
 	"agent/fakemodel"
 )
@@ -108,5 +109,21 @@ func TestTheToolTakesTheModelsArgumentsAndTheAgentStarts(t *testing.T) {
 	}
 	if build((&fakemodel.Models{}).NewAgent, g) == nil {
 		t.Error("no agent")
+	}
+}
+
+func TestTheOtherAgentsRunContinuesThisTrace(t *testing.T) {
+	const id = "4bf92f3577b34da6a3ce929d0e0e4736"
+	var received string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received = r.Header.Get("traceparent")
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer server.Close()
+	g, _ := standIn(t, 200, answer, 0)
+	g.url = server.URL
+	ctx := propagation.TraceContext{}.Extract(t.Context(), propagation.MapCarrier{"traceparent": "00-" + id + "-00f067aa0ba902b7-01"})
+	if _, err := g.askAgent().(tool.FuncTool).Call(ctx, `{"agent":"team/helper","question":"q"}`); err != nil || !strings.Contains(received, id) {
+		t.Error(received, err)
 	}
 }

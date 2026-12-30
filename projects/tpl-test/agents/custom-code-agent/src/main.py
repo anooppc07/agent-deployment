@@ -7,6 +7,7 @@ from pathlib import Path
 from agent_framework_foundry_hosting import ResponsesHostServer
 
 from guards import RejectBlankInput, SafeAgent
+from run_record import RunRecord, TraceToGateway
 from settings import client_factory, configure_logging
 from tools import request_due_date
 
@@ -18,7 +19,7 @@ def build_server(client) -> ResponsesHostServer:
         client=client,
         instructions=INSTRUCTIONS,
         tools=[request_due_date],
-        middleware=[RejectBlankInput()],
+        middleware=[RunRecord(INSTRUCTIONS), RejectBlankInput(), TraceToGateway()],
         default_options={"store": False},      # the host keeps the conversation, so the model service does not store it
     )
     return ResponsesHostServer(agent)

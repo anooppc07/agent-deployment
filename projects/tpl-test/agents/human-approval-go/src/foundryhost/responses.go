@@ -190,6 +190,7 @@ func (s *responses) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		id = newID("caresp", cmp.Or(req.previous, req.conversation))
 	}
+	r = r.WithContext(withRunIDs(r.Context(), id, req.conversation))
 	out := newReply(id, req, s.host.SessionID)
 	if req.background {
 		s.background(w, r, req, out, pause, unlock)
@@ -320,6 +321,7 @@ func (s *responses) run(ctx context.Context, req *request, say func(string)) (qu
 	}()
 	if req.turn.Answer == nil && strings.TrimSpace(req.turn.Text) == "" {
 		say(Rejected)
+		recordRefused(ctx)
 		return nil, nil
 	}
 	return s.host.Agent(ctx, req.turn, say)

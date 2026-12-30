@@ -10,6 +10,7 @@ from agent_framework_foundry_hosting import ResponsesHostServer
 from azure.identity import DefaultAzureCredential
 
 from guards import RejectBlankInput, SafeAgent
+from run_record import RunRecord, TraceToGateway
 from settings import client_factory, configure_logging, required
 from toolbox_skills import ToolboxSkills
 
@@ -23,7 +24,7 @@ def build_server(client, skills) -> ResponsesHostServer:
         # Nobody is there to approve a skill while the agent answers. The skill itself was reviewed and approved in skills-release.
         context_providers=[SkillsProvider(skills, disable_caching=True, disable_load_skill_approval=True,
                                           disable_read_skill_resource_approval=True, disable_run_skill_script_approval=True)],
-        middleware=[RejectBlankInput()],
+        middleware=[RunRecord(INSTRUCTIONS), RejectBlankInput(), TraceToGateway()],
         default_options={"store": False},      # the host keeps the conversation, so the model service does not store it
     )
     return ResponsesHostServer(agent)

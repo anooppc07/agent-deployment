@@ -29,6 +29,7 @@ from app.memory.fact_store import SharedFactStore
 from app.memory.scoped_context import ScopedFactsProvider
 from app.model_stream import ModelStreamMiddleware
 from app.settings import SETTINGS, PepperError, RequestScope, Settings, load_pepper
+from run_record import RunRecord, TraceToGateway
 from handoff_flow import WORKFLOW_NAME, build_handoff_workflow  # noqa: F401  (WORKFLOW_NAME is read by the tests)
 
 log = logging.getLogger("hosted.handoff")
@@ -98,8 +99,9 @@ def build_server(make_client, cosmos, *, pepper: str, tenant_id: str, settings: 
                 instructions=instructions,
                 tools=tools or [],
                 context_providers=[ScopedFactsProvider(name, scope, facts_store)],
-                # BlankInput is outermost: a blank turn never reaches the model or the facts store.
-                middleware=[BlankInputMiddleware(), ModelStreamMiddleware(), FailureLoggingMiddleware(name, scope.key)],
+                # RunRecord is outermost: it also sees a blank turn. A blank turn never reaches the model or the facts store.
+                middleware=[RunRecord(instructions), BlankInputMiddleware(), ModelStreamMiddleware(),
+                            FailureLoggingMiddleware(name, scope.key), TraceToGateway()],
                 # HandoffBuilder refuses to build without this (keeps local history consistent when a handoff tool call
                 # short-circuits the run).
                 require_per_service_call_history_persistence=True,

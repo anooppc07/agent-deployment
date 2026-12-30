@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+
 	"agent/fakemodel"
 	"agent/foundryhost"
 )
@@ -106,6 +109,7 @@ func TestEachDecisionIsLoggedWithoutText(t *testing.T) {
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(before) })
+	otel.SetTracerProvider(sdktrace.NewTracerProvider())
 	c := newCaller(t, &foundryhost.Host{Agent: build(numbered().NewAgent)})
 
 	first, _ := pending(t, c.ask(task))
@@ -118,7 +122,13 @@ func TestEachDecisionIsLoggedWithoutText(t *testing.T) {
 	fourth, _ := pending(t, c.ask(task))
 	c.ask(decide(fourth, `{"action":"revise","feedback":" "}`))
 
-	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	var lines, traces []string
+	for line := range strings.Lines(log.String()) {
+		if strings.Contains(line, "review decision") { // the other lines are the run records
+			line, id, _ := strings.Cut(strings.TrimSpace(line), " trace_id=")
+			lines, traces = append(lines, line), append(traces, id)
+		}
+	}
 	want := []string{
 		"call_id=" + first + " action=revise outcome=revision_requested round=1",
 		"call_id=" + second + " action=approve outcome=approved round=2",
@@ -132,6 +142,9 @@ func TestEachDecisionIsLoggedWithoutText(t *testing.T) {
 		if !strings.Contains(lines[i], "review decision") || !strings.Contains(lines[i], " at=") || !strings.HasSuffix(lines[i], want[i]) {
 			t.Error(lines[i])
 		}
+	}
+	if len(traces[0]) != 32 || traces[0] == strings.Repeat("0", 32) || traces[0] == traces[1] {
+		t.Error("each decision needs the ID of its own trace:", traces)
 	}
 	for _, text := range []string{"DRAFT", "secret", "notice"} {
 		if strings.Contains(log.String(), text) {
