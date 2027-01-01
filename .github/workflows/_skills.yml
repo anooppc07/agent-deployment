@@ -89,7 +89,22 @@ jobs:
     if: ${{ !inputs.plan_only && inputs.action != 'check' && needs.candidate.outputs.approval == 'true' }}
     runs-on: ubuntu-latest
     environment: agent-${{ inputs.environment }}-release
+    permissions:
+      actions: read   # read the environment's protection rules
     steps:
+      - name: Fail unless this environment requires a reviewer
+        # Same check as _agents.yml: GitHub creates a missing environment without protection rules, and the job would
+        # then run at once and count as approval.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENV_NAME: agent-${{ inputs.environment }}-release
+        run: |
+          rules=$(gh api "repos/${{ github.repository }}/environments/$ENV_NAME" --jq '[.protection_rules[]?.type] | join(",")')
+          echo "protection rules on $ENV_NAME: ${rules:-none}"
+          case ",$rules," in
+            *,required_reviewers,*) ;;
+            *) echo "::error::Environment $ENV_NAME has no required reviewers, so this run wasn't approved by a person. Settings > Environments > $ENV_NAME > Required reviewers, then re-run."; exit 1 ;;
+          esac
       - run: echo "Skills ${{ inputs.action }} for ${{ inputs.project }} in ${{ inputs.environment }} approved"
 
   promote:
