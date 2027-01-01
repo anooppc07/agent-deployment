@@ -184,7 +184,7 @@ mark, the baseline (previous run) and result, and the rows that failed. The per-
 `register` refuses a new version without a passing evaluation from the same run.
 
 **Set up per environment** (repository admin; before the first run there, otherwise GitHub creates the environment
-without reviewers and releases go through unapproved):
+without reviewers and the `approve` job of agent and skills releases fails):
 
 ```bash
 scripts/set_release_reviewers.sh dev <github user> [<org>/<team> ...]

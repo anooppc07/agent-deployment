@@ -41,6 +41,7 @@ on:
 permissions:
   id-token: write
   contents: read
+  actions: read   # _skills approve checks that the release environment requires a reviewer
 
 concurrency:
   group: skills-release-${{ github.ref }}
