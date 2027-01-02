@@ -3,6 +3,7 @@
 name: proj-default
 display_name: Default project (test)
 owner: ai-platform-team
+environments: [uat]                     # TEST BRANCH ONLY: not deployed to the temporary sandbox
 foundry:
   project: proj-default                  # in the environment's agent account
   existing: true                         # created in test before onboarding existed: adopted, not recreated
