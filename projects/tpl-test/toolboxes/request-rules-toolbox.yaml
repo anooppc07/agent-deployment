@@ -1,5 +1,0 @@
-# The skills agents of this project use. Each skill is served at its default version.
-name: request-rules-toolbox                # EDIT: must equal the file name
-description: "Rules for checking service requests: types, limits and notice periods."   # EDIT
-skills:                                    # skills of THIS project, by folder name
-  - request-rules

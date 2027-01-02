@@ -1,6 +1,0 @@
-# Never in the image: local settings, credentials, tests.
-.env
-.env.*
-.git
-*_test.go
-fakemodel

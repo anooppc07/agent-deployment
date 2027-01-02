@@ -1,0 +1,26 @@
+# TEST BRANCH ONLY, never merged: checks the run records and traces of the hosted agent templates in the sandbox of the
+# Visual Studio subscription, while the original sandbox subscription is disabled.
+name: trace-test
+display_name: Trace test (sandbox)
+owner: ai-platform-team
+foundry:
+  project: trace-test
+
+gateway:
+  path: ai/trace-test
+  product: agents-test
+  rate_limit_per_minute: 60
+  quota_per_day: 500
+
+docs_file: project.md
+
+# The gateway in this sandbox serves these two models only, and this is its only project.
+models:
+  connection: trace-test-models
+  allowed:
+    - name: gpt-5.1                        # the evaluation judge, and the model of the agents that use tools
+      tokens_per_minute: 100000
+      tokens_per_day: 1500000
+    - name: gpt-5.4-nano
+      tokens_per_minute: 20000
+      tokens_per_day: 300000
