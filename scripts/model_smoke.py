@@ -117,9 +117,11 @@ def smoke_access(env, project):
 
     # 1. Nobody but the project's identity may call the project's model API (the pipeline's own token is refused).
     token = cred.get_token("https://cognitiveservices.azure.com/.default").token
-    r = requests.post(f"{gateway_url}/deployments/{allowed[0]}/chat/completions", params={"api-version": "2024-10-21"},
-                      headers={"Authorization": f"Bearer {token}"}, json={"messages": [{"role": "user", "content": "hi"}]},
-                      timeout=60)
+    embeddings = [m for m in allowed if reg.get(m, {}).get("api") == "embeddings"]
+    operation, body = (("embeddings", {"input": "hi"}) if allowed[0] in embeddings else
+                       ("chat/completions", {"messages": [{"role": "user", "content": "hi"}]}))
+    r = requests.post(f"{gateway_url}/deployments/{allowed[0]}/{operation}", params={"api-version": "2024-10-21"},
+                      headers={"Authorization": f"Bearer {token}"}, json=body, timeout=60)
     other_refused = r.status_code == 401
     rows = [f"| Check | Result |", "|---|---|",
             f"| Another identity calling `{gateway_url}` | {'refused (401)' if other_refused else f'NOT refused ({r.status_code})'} |"]
@@ -138,6 +140,17 @@ def smoke_access(env, project):
         for model in (allowed if gateway_switch == "active" else []):
             if reg.get(model, {}).get("status") == "deprecated":
                 rows.append(f"| `{model}` | deprecated: still served; move to a newer model |")
+            if model in embeddings:
+                # Only the project's own code calls it, with the project's identity: the pipeline can check that the
+                # route exists and refuses other identities, not a full call.
+                r = requests.post(f"{gateway_url}/deployments/{model}/embeddings", params={"api-version": "2024-10-21"},
+                                  headers={"Authorization": f"Bearer {token}"}, json={"input": "hi"}, timeout=60)
+                ok = r.status_code == 401
+                rows.append(f"| Embedding model `{model}`: route `/embeddings`, another identity | "
+                            f"{'refused (401)' if ok else f'FAIL ({r.status_code})'} |")
+                if not ok:
+                    failed.append(model)
+                continue
             client.agents.create_version(agent_name=SMOKE_AGENT, definition=PromptAgentDefinition(
                 model=f"{connection}/{model}", instructions="You are a smoke test. Follow the user's instruction exactly."))
             for t in model_tests(model):

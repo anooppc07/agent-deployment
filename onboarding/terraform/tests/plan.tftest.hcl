@@ -355,3 +355,45 @@ run "connects_its_own_tool" {
     error_message = "A project's own tool keeps the connection name <project>-<tool>."
   }
 }
+
+run "gives_an_embedding_model_its_own_operation" {
+  command = plan
+
+  variables {
+    project      = "cs-fixture" # gpt-5.4-mini (chat) and gpt-x, registered here as an embedding model
+    projects_dir = "tests/fixtures/projects"
+  }
+
+  override_data {
+    target = data.azapi_resource_list.named_values
+    values = {
+      output = {
+        value = [
+          { name = "tool-meta-models-demo-ms-learn", properties = { value = "{\"project\":\"models-demo\",\"name\":\"ms-learn\",\"endpoint\":\"https://apim.azure-api.net/tools/models-demo/ms-learn/mcp\",\"foundry_projects\":[\"models-demo\"],\"tools\":[{\"name\":\"microsoft_docs_search\",\"impact\":\"read\"}]}" } },
+          { name = "agents-app-id", properties = { value = "11111111-2222-3333-4444-555555555555" } },
+          { name = "model-meta-gpt-5-4-mini", properties = { value = "{\"name\":\"gpt-5.4-mini\",\"api\":\"openai\",\"backend_id\":\"b\",\"deployment\":\"gpt-5.4-mini\",\"kill_switch\":\"ks\",\"model\":\"gpt-5.4-mini\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+          { name = "model-meta-gpt-x", properties = { value = "{\"name\":\"gpt-x\",\"api\":\"embeddings\",\"backend_id\":\"bx\",\"deployment\":\"gpt-x\",\"kill_switch\":\"ksx\",\"model\":\"gpt-x\",\"version\":\"v\",\"format\":\"OpenAI\",\"capacity_tpm\":250000}" } },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      strcontains(regex("(?s)&quot;gpt-x&quot;\\)\">.*?</when>", azurerm_api_management_api_policy.models.xml_content), "<set-variable name=\"model-api\" value=\"embeddings\" />") &&
+      !strcontains(regex("(?s)&quot;gpt-5.4-mini&quot;\\)\">.*?</when>", azurerm_api_management_api_policy.models.xml_content), "model-api\"")
+    )
+    error_message = "Only the embedding model's branch should set model-api: a chat model's policy stays as it was."
+  }
+  assert {
+    condition = (
+      jsondecode(azurerm_api_management_api.models.import[0].content_value).paths["/deployments/{deployment-id}/embeddings"].post.parameters[0].schema.enum == ["gpt-x"] &&
+      jsondecode(azurerm_api_management_api.models.import[0].content_value).paths["/deployments/{deployment-id}/chat/completions"].post.parameters[0].schema.enum == ["gpt-5.4-mini"]
+    )
+    error_message = "Each model should be on the operation of its type."
+  }
+  assert {
+    condition     = [for m in jsondecode(azapi_resource.connection.body.properties.metadata.models) : m.name] == ["gpt-5.4-mini"]
+    error_message = "The agents' connection should list chat models only."
+  }
+}

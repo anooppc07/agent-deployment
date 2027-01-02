@@ -23,6 +23,9 @@
         <set-variable name="model-tpd" value="@(${m.tokens_per_day}L)" />
         <set-variable name="model-backend" value="${m.backend_id}" />
         <set-variable name="model-deployment" value="${m.deployment}" />
+%{ if m.api == "embeddings" ~}
+        <set-variable name="model-api" value="embeddings" />
+%{ endif ~}
 %{ for v in m.content_safety ~}
         <set-variable name="${v.name}" value="@(${v.value})" />
 %{ endfor ~}
